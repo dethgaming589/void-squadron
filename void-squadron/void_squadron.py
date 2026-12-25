@@ -508,6 +508,8 @@ hit_shake = [0]  # frames of shaking left after a hit
 
 
 def show():
+    hot[:] = hot_next  # what can be clicked on the picture about to appear
+    hot_next.clear()
     """Scale the game, and the buttons if needed, to fit the real window."""
     global window, canvas, view
     window = pygame.display.get_surface()  # it changes when you resize the window
@@ -684,38 +686,126 @@ def pad_press(iid, code, down):
     return [pygame.event.Event(pygame.KEYDOWN, key=key) for key in keys]
 
 
-def setup_buttons():
-    """Ask for each button in turn and remember it. Returns False if the window is closed."""
-    if not pads:
-        return True
-    binds, step, raw = {}, 0, None
-    while step < len(ACTIONS):
+def capture(kind):
+    """Wait for the next key or controller button. Returns None if cancelled."""
+    what = "key" if kind == "keys" else "button"
+    while True:
         for event in real_get():
             if event.type == pygame.QUIT:
-                return False
-            found = pad_inputs(event)
-            if found is None:
-                if any(e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE for e in translate([event])):
-                    return True  # cancelled: keep the old buttons
+                pygame.event.post(event)
+                return None
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                return None
+            if event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK):
+                    return None
+                if kind == "keys" and event.key not in RESERVED_KEYS:
+                    return event.key
                 continue
-            for code, down in found[1]:
-                if down and code[0] in "ab" and code not in binds and step < len(ACTIONS):
-                    binds[code] = ACTIONS[step]
-                    raw = pads[found[0]]["raw"]
-                    step += 1
-        if step == len(ACTIONS):
-            break
+            found = pad_inputs(event)
+            if found and kind == "pad":
+                for code, down in found[1]:
+                    if down and code[0] in "ab":
+                        return found[0], code
         screen.fill((12, 14, 32))
-        lines = ["CONTROLLER SETUP", f"Press the button you want as {BUTTON_NAMES[pad_type()][step]}",
-                 f"({step + 1} of {len(ACTIONS)})", "Esc on a keyboard cancels"]
-        for row, line in enumerate(lines):
+        for row, line in enumerate([f"Press the new {what}", "Esc or click to cancel"]):
             text = font.render(line, True, (255, 255, 255))
-            screen.blit(text, text.get_rect(center=(WIDTH // 2, 220 + row * 60)))
+            screen.blit(text, text.get_rect(center=(WIDTH // 2, 300 + row * 60)))
         show()
         clock.tick(30)
-    settings["binds"]["raw" if raw else "standard"] = binds
-    fingers.clear()
-    return True
+
+
+def controls_menu():
+    """Change which keys and controller buttons do what. Returns False if the window is closed."""
+    tab, choice = "pad" if pad_in_use() else "keys", 0
+    while True:
+        pad = next(iter(pads.values()), None)
+        if tab == "keys":
+            rows = [(action, key_label(bound_key(action))) for action, _, _ in KEY_ACTIONS]
+        else:
+            rows = []
+            if pad:
+                usual = RAW if pad["raw"] else STANDARD
+                for job, action in zip(PAD_JOBS, ACTIONS):
+                    code = next((c for c, a in pad_binds(pad["raw"]).items() if a == action), None)
+                    name = BUTTON_NAMES[pad_type()][ACTIONS.index(usual[code])] if code in usual else code or "none"
+                    rows.append((job, name))
+        spots = [pygame.Rect(34 + (i // 10) * 272, 128 + (i % 10) * 42, 260, 38) for i in range(len(rows))]
+        spots += [pygame.Rect(70, 566, 220, 46), pygame.Rect(310, 566, 220, 46)]  # reset, back
+        tabs = {"keys": pygame.Rect(70, 66, 220, 46), "pad": pygame.Rect(310, 66, 220, 46)}
+        choice %= len(spots)
+        picked = None
+        for event in menu_events(len(spots)):
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == MENU_MOVE:
+                choice = (choice + event.step) % len(spots)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                spot = to_game(*event.pos)
+                tab = next((name for name, rect in tabs.items() if rect.collidepoint(spot)), tab)
+                picked = next((i for i, rect in enumerate(spots) if rect.collidepoint(spot)), picked)
+            elif event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK):
+                    return True
+                if event.key in (pygame.K_UP, pygame.K_DOWN):
+                    choice = (choice + (1 if event.key == pygame.K_DOWN else -1)) % len(spots)
+                elif event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_TAB):
+                    tab, choice = "pad" if tab == "keys" else "keys", 0
+                elif event.key in (MENU_PICK, pygame.K_RETURN):
+                    picked = choice
+        if picked == len(spots) - 1:
+            return True
+        if picked == len(spots) - 2:
+            if tab == "keys":
+                settings["keys"] = {}
+            else:
+                settings["binds"] = {}
+            save_settings()
+        elif picked is not None and picked < len(rows):
+            choice = picked
+            answer = capture(tab)
+            if answer is not None and tab == "keys":
+                action = KEY_ACTIONS[picked][0]
+                keys = {name: bound_key(name) for name, _, _ in KEY_ACTIONS}
+                for name in keys:  # a key already in use swaps places
+                    if keys[name] == answer:
+                        keys[name] = keys[action]
+                keys[action] = answer
+                settings["keys"] = keys
+                save_settings()
+            elif answer is not None:
+                iid, code = answer
+                raw, action = pads[iid]["raw"], ACTIONS[picked]
+                binds = dict(pad_binds(raw))
+                old = next((c for c, a in binds.items() if a == action), None)
+                other = binds.get(code)
+                binds.pop(old, None)
+                binds[code] = action
+                if old and other and other != action:
+                    binds[old] = other
+                settings["binds"]["raw" if raw else "standard"] = binds
+                save_settings()
+            fingers.clear()
+            continue
+        screen.fill((12, 14, 32))
+        title = font.render("CONTROLS", True, (255, 255, 255))
+        screen.blit(title, title.get_rect(center=(WIDTH // 2, 36)))
+        for name, rect in tabs.items():
+            glass_button(rect, "Keyboard" if name == "keys" else "Controller", AQUA if name == tab else PLUM,
+                         lit=name == tab, size=28)
+        for i, (job, name) in enumerate(rows):
+            glass_button(spots[i], f"{job}: {name}", (MINT, AQUA, PINK, SUN)[i % 4], lit=i == choice, size=22)
+        if not rows:
+            none = font.render("No controller connected", True, (200, 200, 230))
+            screen.blit(none, none.get_rect(center=(WIDTH // 2, 300)))
+        glass_button(spots[-2], "Reset to defaults", SUN, lit=choice == len(spots) - 2, size=24)
+        glass_button(spots[-1], "Back", PINK, lit=choice == len(spots) - 1, size=28)
+        for row, line in enumerate(["Click a line, or highlight it and press Enter",
+                                    "Left / Right: keyboard or controller"]):
+            text = ToonFont(None, 22).render(line, True, (180, 200, 240))
+            screen.blit(text, text.get_rect(center=(WIDTH // 2, 640 + row * 24)))
+        show()
+        clock.tick(30)
 
 
 PAD_FOR = {"Z": "X", "X": "Y", "C": "LB", "V": "RB", "B": "LT", "N": "RT", "T": "Back",
@@ -739,8 +829,9 @@ def pad_in_use():
 def key_name(key, hangar=False):
     """The name to show on screen for a control: a keyboard key or a controller button."""
     if not pad_in_use():
-        return {"ENTER": "Enter", "ESC": "Esc", "SPACE": "Space", "UP": "W", "LEFT": "A", "DOWN": "S",
-                "RIGHT": "D"}.get(key, key)
+        if key in KEY_LABELS:
+            return key_label(bound_key(KEY_LABELS[key]))
+        return {"ENTER": "Enter", "ESC": "Esc"}.get(key, key)
     if key == "DOWN":
         return "D-pad down"
     action = (HANGAR_FOR if hangar else PAD_FOR).get(key)
@@ -758,16 +849,117 @@ def button_icon(key, hangar=False):
 
 
 def move_hint():
-    return f"Stick: move   Hold {key_name('SPACE')}: fire" if pad_in_use() else "WASD: move   Hold Space: fire"
+    return f"Stick: move   Hold {key_name('SPACE')}: fire" if pad_in_use() else f"{key_name('UP')}{key_name('LEFT')}{key_name('DOWN')}{key_name('RIGHT')}: move   Hold {key_name('SPACE')}: fire"
 
 
 WASD = {pygame.K_w: pygame.K_UP, pygame.K_a: pygame.K_LEFT, pygame.K_s: pygame.K_DOWN, pygame.K_d: pygame.K_RIGHT}
 ARROW_LETTER = {arrow: letter for letter, arrow in WASD.items()}
 
 
+# ---- Keyboard: every action can be moved to another key. The rest of the game always sees the same codes. ----
+# (action, the code the game listens for, the key it starts on)
+KEY_ACTIONS = [
+    ("Up", pygame.K_UP, pygame.K_w), ("Down", pygame.K_DOWN, pygame.K_s), ("Left", pygame.K_LEFT, pygame.K_a),
+    ("Right", pygame.K_RIGHT, pygame.K_d), ("Fire", pygame.K_SPACE, pygame.K_SPACE), ("Reload", pygame.K_r, pygame.K_r),
+    ("Jump", pygame.K_j, pygame.K_j), ("Triple", pygame.K_z, pygame.K_z), ("Slow", pygame.K_x, pygame.K_x),
+    ("Shield", pygame.K_c, pygame.K_c), ("Light", pygame.K_v, pygame.K_v), ("Missiles", pygame.K_b, pygame.K_b),
+    ("Clone", pygame.K_n, pygame.K_n), ("Heal", pygame.K_h, pygame.K_h), ("Skill tree", pygame.K_t, pygame.K_t),
+    ("Status box", pygame.K_i, pygame.K_i), ("Save", pygame.K_k, pygame.K_k),
+    ("Starbreaker", pygame.K_g, pygame.K_g), ("Warp out", pygame.K_e, pygame.K_e),
+]
+KEY_LABELS = {"UP": "Up", "DOWN": "Down", "LEFT": "Left", "RIGHT": "Right", "SPACE": "Fire", "R": "Reload",
+              "J": "Jump", "Z": "Triple", "X": "Slow", "C": "Shield", "V": "Light", "B": "Missiles", "N": "Clone",
+              "H": "Heal", "T": "Skill tree", "I": "Status box", "K": "Save", "G": "Starbreaker", "E": "Warp out"}
+RESERVED_KEYS = [pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_TAB, pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT,
+                 pygame.K_RIGHT, pygame.K_AC_BACK] + [pygame.K_0 + n for n in range(10)]
+PAD_JOBS = ["Fire / OK", "Jump", "Triple", "Slow / dash", "Shield", "Light", "Missiles", "Clone", "Skill tree",
+            "Settings"]
+menu_open = 0  # menus always use the usual keys, so you can never lock yourself out
+
+
+def bound_key(action):
+    return settings.get("keys", {}).get(action) or next(start for name, _, start in KEY_ACTIONS if name == action)
+
+
+def key_label(key):
+    name = pygame.key.name(key)
+    return name.replace("left ", "L ").replace("right ", "R ").title() if len(name) > 1 else name.upper()
+
+
+def mapped(key):
+    """What the game should hear when this key is pressed, or None if the key has been moved away."""
+    if menu_open:
+        return WASD.get(key, key)
+    for action, code, _ in KEY_ACTIONS:
+        if bound_key(action) == key:
+            return code
+    return None if any(start == key for _, _, start in KEY_ACTIONS) else key
+
+
+# ---- Mouse: steer toward the cursor, hold the left button to fire, right button to jump, enter or land ----
+mouse_mode, cursor = False, (0, 0)
+hot, hot_next = [], []  # clickable places on the screen now showing: (rectangle, key it presses)
+
+
+def register(rect, key):
+    if not touch_mode():
+        hot_next.append((pygame.Rect(rect), key))
+
+
+def press(key):
+    return pygame.event.Event(pygame.KEYDOWN, key=key, unicode="", mod=0)
+
+
+class Steered:
+    """The keys held down, plus the directions that lead to the mouse cursor."""
+    def __init__(self, keys, x, y):
+        self.keys, self.x, self.y = keys, x, y
+
+    def __getitem__(self, key):
+        cx, cy = cursor
+        if (key == pygame.K_LEFT and cx < self.x - 14) or (key == pygame.K_RIGHT and cx > self.x + 14):
+            return True
+        if self.y is not None and ((key == pygame.K_UP and cy < self.y - 14)
+                                   or (key == pygame.K_DOWN and cy > self.y + 14)):
+            return True
+        return self.keys[key]
+
+
+def steer(keys, x, y=None):
+    """Let the mouse move whatever is at (x, y), if the mouse was used last."""
+    return Steered(keys, x, y) if mouse_mode and not touch_mode() else keys
+
+
+def mouse_button(event):
+    """A real mouse click: press what is under it, or fire, jump and enter."""
+    global mouse_mode, cursor
+    x, y = to_game(*event.pos)
+    if event.type == pygame.MOUSEBUTTONUP:
+        fingers.pop("click", None)
+        return [event]
+    if event.button not in (1, 3):
+        return []
+    if STATUS_RECT.collidepoint(x, y) and pygame.time.get_ticks() - status_seen < 250:
+        toggle_status()
+        return []
+    if y >= HEIGHT:
+        return []
+    if menu_open:
+        return [event]
+    if hot:  # a screen with things to click
+        picked = [press(key) for rect, key in hot if rect.collidepoint(x, y)] if event.button == 1 else []
+        return picked[:1]
+    cursor, mouse_mode = (x, y), True
+    if event.button == 1:
+        fingers["click"] = pygame.K_SPACE
+        return [event, press(pygame.K_SPACE)]
+    keys = [JUMP] if side_scrolling else [pygame.K_UP, pygame.K_DOWN]
+    return [press(key) for key in keys]
+
+
 def translate(events):
     """Turn taps on the buttons into ordinary key presses."""
-    global saw_touch, using_pad
+    global saw_touch, using_pad, mouse_mode, cursor
     out = []
     for event in events:
         if event.type == SONG_END:  # your song finished: play the next one
@@ -786,7 +978,14 @@ def translate(events):
         if found is not None:
             for code, down in found[1]:
                 using_pad = using_pad or down
+                mouse_mode = mouse_mode and not down
                 out += pad_press(found[0], code, down)
+            continue
+        if event.type == pygame.MOUSEMOTION and not getattr(event, "touch", False):
+            cursor, mouse_mode = to_game(*event.pos), True
+        if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and not getattr(event, "touch", False) \
+                and not touch_mode():
+            out += mouse_button(event)
             continue
         if event.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
             if not saw_touch and settings["controls"] == "Auto" and not ON_PHONE:
@@ -798,11 +997,14 @@ def translate(events):
             finger, (x, y) = "mouse", to_game(*event.pos)  # lets you try the buttons with a mouse
         else:
             if event.type == pygame.KEYDOWN:
-                using_pad = False
-                if event.key == pygame.K_i:
+                using_pad, mouse_mode = False, False
+                key = mapped(event.key)
+                if key is None:
+                    continue
+                if key == pygame.K_i:
                     toggle_status()
-                if event.key in WASD:  # keeps the typed letter, for typing a folder name
-                    event = pygame.event.Event(pygame.KEYDOWN, dict(event.dict, key=WASD[event.key]))
+                if key != event.key:  # keeps the typed letter, for typing a folder name
+                    event = pygame.event.Event(pygame.KEYDOWN, dict(event.dict, key=key))
             out.append(event)
             continue
         if (event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN) and STATUS_RECT.collidepoint(x, y)
@@ -875,6 +1077,16 @@ def menu_events(rows):
 
 
 def settings_menu():
+    """Pauses whatever is happening. Returns False if the window is closed."""
+    global menu_open
+    menu_open += 1
+    try:
+        return settings_page()
+    finally:
+        menu_open -= 1
+
+
+def settings_page():
     """Pauses whatever is happening. Returns False if the window is closed."""
     frozen = screen.copy()
     fingers.clear()
@@ -956,7 +1168,7 @@ def settings_menu():
             elif event.key == pygame.K_4:
                 settings["pad_type"] = PAD_TYPES[(PAD_TYPES.index(settings["pad_type"]) + 1) % len(PAD_TYPES)]
             elif event.key == pygame.K_5:
-                if not setup_buttons():
+                if not controls_menu():
                     return False
             save_settings()
         screen.fill((12, 14, 32))
@@ -965,7 +1177,7 @@ def settings_menu():
                  f"2 - Music volume: {str(volume_of('music')) + '%' if settings['music'] else 'off'}",
                  f"3 - Effects volume: {str(volume_of('sound')) + '%' if settings['sound'] else 'off'}",
                  f"4 - Controller type: {settings['pad_type']}" + (f" ({kind})" if settings["pad_type"] == "Auto" else ""),
-                 "5 - Set up controller buttons",
+                 "5 - Change keys and buttons",
                  "6 - My music",
                  f"7 - Display: {settings['display']}",
                  "8 - Resolution: " + (settings["resolution"] if settings["resolution"] in resolutions()[1:]
@@ -1017,7 +1229,12 @@ class HeldKeys:
         self.keys = real_pressed()
 
     def __getitem__(self, key):
-        return key in fingers.values() or self.keys[key] or (key in ARROW_LETTER and self.keys[ARROW_LETTER[key]])
+        if key in fingers.values():
+            return True
+        for action, code, _ in KEY_ACTIONS:
+            if code == key:
+                return self.keys[bound_key(action)] or (key in ARROW_LETTER and self.keys[key])
+        return self.keys[key]
 
 
 # every screen in the game uses these three, so they all get touch support
@@ -1765,6 +1982,8 @@ def draw_hangar():
                 text = "Launch"
             else:
                 text = "Settings"
+            register((70, y - 18, WIDTH - 140, 36), {"ENTER": pygame.K_RETURN, "ESC": pygame.K_ESCAPE}.get(key)
+                     or pygame.K_0 + int(key))
             glass_button((70, y - 18, WIDTH - 140, 36), text, tint, icon=button_icon(key, True), lit=row == 10, size=28)
         else:
             label = (title_font if row == 0 else ToonFont(None, 26) if row == 9 else font).render(text, True, MINT if row == 0 else (255, 255, 255))
@@ -1774,6 +1993,7 @@ def draw_hangar():
     pixel_gun(WIDTH // 2 + 80, 546, (1, 0), ship["hand"])
     saved = load_save()
     if saved:
+        register((70, 600, WIDTH - 140, 46), pygame.K_5)
         glass_button((70, 600, WIDTH - 140, 46), f"Continue: level {level_of(saved['score'])}", SUN,
                      icon=button_icon("5", True), lit=True)
 
@@ -2142,6 +2362,7 @@ def music_menu():
         source = "my folder" if settings["music_source"] == "Folder" else "game tunes"
         for row, line in enumerate([f"1 - Play: {source}", "2 - Next song", "3 - Change folder (keyboard)"]):
             number, words = line.split(" - ", 1)
+            register((60, 146 + row * 56, WIDTH - 120, 50), pygame.K_1 + row)
             glass_button((60, 146 + row * 56, WIDTH - 120, 50), words, (MINT, PINK, SUN)[row],
                          icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
                          lit=pad_in_use() and row == choice)
@@ -2157,6 +2378,7 @@ def music_menu():
         else:
             status = f"{count} songs found" if count else "No songs yet: add mp3, ogg, wav or flac files"
         write(status, 490, (170, 240, 120), small)
+        register((0, 620, WIDTH, 60), pygame.K_ESCAPE)
         write(f"{button_label('B')} - back" if pad_in_use() else "Esc or OK - back", 650, use=small)
         show()
         clock.tick(30)
@@ -2562,7 +2784,7 @@ def draw_console(art, trim):
         x = 52 + i * 44 if i < 3 else 460 + (i - 3) * 44
         lit = (255, 225, 80) if active[name] else (96, 102, 130) if cooldown[name] else (90, 240, 170)
         button(art, x, 640, 14, lit)
-        late_labels.append((name[0], 20, (255, 255, 255), (x, 664)))
+        late_labels.append((key_name(name[0]), 20, (255, 255, 255), (x, 664)))
 
 
 GLOVE = [  # a left hand wrapped round the grip
@@ -2692,6 +2914,7 @@ def draw_tree(score):
             color = (110, 230, 170) if owned else (255, 255, 255) if unlocked else (90, 90, 110)
             if row:
                 pygame.draw.line(screen, color, (x, y - 90), (x, y - 40), 3)
+            register((x - 92, y - 40, 184, 80), pygame.K_0 + number - first)
             glass_button((x - 92, y - 40, 184, 80), "", MINT if owned else AQUA if unlocked else (100, 90, 130),
                          lit=owned or (bool(pads) and number - first - 1 == tree_cursor))
             small = ToonFont(None, 26).render(name, True, color)
@@ -2703,8 +2926,10 @@ def draw_tree(score):
                 pygame.draw.rect(screen, (255, 230, 80), (x - 98, y - 46, 196, 92), 3, border_radius=12)
             number += 1
     hint = font.render(f"Page {extra['page'] + 1}/3   {key_name('TAB')}: next page   "
-                       f"{button_label('B') if pad_in_use() else 'T'}: back", True, (200, 200, 230))
+                       f"{button_label('B') if pad_in_use() else key_name('T')}: back", True, (200, 200, 230))
     screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 50)))
+    register((0, HEIGHT - 72, WIDTH // 2 + 60, 44), pygame.K_TAB)
+    register((WIDTH // 2 + 60, HEIGHT - 72, WIDTH // 2 - 60, 44), pygame.K_t)
 
 
 # ---- On foot ----
@@ -3157,7 +3382,7 @@ def draw_powers(p, x, y):
         glass_button((10, 112 + row * 29, 200, 27), f"{name}: {status}", (110, 100, 140) if p[key] else MINT,
                      icon=button_icon(key), size=21)
     if side_scrolling:
-        jump = "key:JUMP" if touch_mode() and not pad_in_use() else "key:J" if not pad_in_use() else button_icon("UP")
+        jump = "key:JUMP" if touch_mode() and not pad_in_use() else "key:" + key_name("J") if not pad_in_use() else button_icon("UP")
         glass_button((10, 112 + 3 * 29, 120, 30), "jump", AQUA, icon=jump, size=23)
 
 
@@ -3457,7 +3682,8 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                 if fighting and powers["Z"] > before:  # your special also hurts the boss
                     boss["health"] -= 4 * WARDEN_DAMAGE
 
-        keys = pygame.key.get_pressed()
+        keys = steer(pygame.key.get_pressed(),
+                     x - int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2))))
         step = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
         if step:
             facing = step
@@ -3668,7 +3894,7 @@ def run_survival(name, level):
             if event.type == pygame.QUIT:
                 return None
 
-        keys = pygame.key.get_pressed()
+        keys = steer(pygame.key.get_pressed(), pos.x, pos.y)
         push = pygame.math.Vector2(keys[pygame.K_RIGHT] - keys[pygame.K_LEFT],
                                    keys[pygame.K_DOWN] - keys[pygame.K_UP])
         if push:
@@ -3775,7 +4001,7 @@ def run_fleet(level):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return None
-        keys = pygame.key.get_pressed()
+        keys = steer(pygame.key.get_pressed(), x)
         x = max(30, min(WIDTH - 30, x + (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 6))
         reload, safe = max(0, reload - 1), max(0, safe - 1)
         if t > 90 and keys[pygame.K_SPACE] and reload == 0:
@@ -3880,7 +4106,7 @@ def draw_status(hearts=None, on_foot=False):
     status_seen = pygame.time.get_ticks()
     STATUS_RECT.y = 62 if warp["mode"] == "bonus" else 8  # the Warp out button has the corner in there
     opened = settings.get("status_open", True)
-    icon = ("pad:L3" if pad_type() != "Xbox" else "pad:LS") if pad_in_use() else "key:I"
+    icon = ("pad:L3" if pad_type() != "Xbox" else "pad:LS") if pad_in_use() else "key:" + key_name("I")
     glass_button(STATUS_RECT, "Status", MINT, size=22, icon=icon)
     x, y = STATUS_RECT.right - 18, STATUS_RECT.centery
     tip = -5 if opened else 5  # the arrow points up when the box is open
@@ -3938,7 +4164,7 @@ def run_divers(level):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return None
-        keys = pygame.key.get_pressed()
+        keys = steer(pygame.key.get_pressed(), x)
         x = max(30, min(WIDTH - 30, x + (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 6))
         ship_at = pygame.math.Vector2(x, HEIGHT - 45)
         reload, safe = max(0, reload - 1), max(0, safe - 1)
@@ -4093,7 +4319,7 @@ def run_infection(level):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return None
-        keys = pygame.key.get_pressed()
+        keys = steer(pygame.key.get_pressed(), x)
         x = max(30, min(WIDTH - 30, x + (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 6))
         ship_at = pygame.math.Vector2(x, HEIGHT - 45)
         reload, safe, hurt = max(0, reload - 1), max(0, safe - 1), max(0, hurt - 1)
@@ -4551,7 +4777,7 @@ def run_surface(score, dark=None):
             if event.type == pygame.KEYDOWN and event.key == pygame.K_r:
                 weapon.reload()
 
-        keys = pygame.key.get_pressed()
+        keys = steer(pygame.key.get_pressed(), x, y)
         dx = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
         dy = keys[pygame.K_DOWN] - keys[pygame.K_UP]
         if dx or dy:
@@ -4835,6 +5061,7 @@ def draw_ladder(ladder, my_place, score):
         screen.blit(label, label.get_rect(**where))
 
     small = ToonFont(None, 26)
+    register((0, 0, WIDTH, HEIGHT), pygame.K_r)
     write("Game over!", title_font, PINK, center=(WIDTH // 2, 45))
     write(f"Your score: {score}    Level: {level_of(score)}", font, (255, 255, 255), center=(WIDTH // 2, 92))
     write("Top scores", font, MINT, center=(WIDTH // 2, 135))
@@ -5059,6 +5286,7 @@ def run_store():
         write(f"Credits: {extra['credits']}", font, SUN, 145)
         for row, (name, price) in enumerate(STORE):
             icon = (button_icon("ENTER") if row == choice else "") if pad_in_use() else f"key:{row + 1}"
+            register((70, 190 + row * 70, WIDTH - 140, 56), pygame.K_1 + row)
             glass_button((70, 190 + row * 70, WIDTH - 140, 56), f"{name}  -  {price}",
                          (AQUA, MINT, PINK, SUN)[row], icon=icon, lit=row == choice, size=30)
         write(note, font, (255, 255, 255), 500)
@@ -5434,6 +5662,7 @@ def title_screen():
                 pygame.draw.circle(screen, (190, 160, 255), star[:2], star[2] // 2 + 1)
         screen.blit(shade, (0, 0))
         device_prompt(t % 60 < 42)
+        register((0, 0, WIDTH, HEIGHT), pygame.K_RETURN)
         pixelize(screen)
         own_pixels.append(1)  # the title goes on afterwards, so it keeps its own smooth look
         bob = math.sin(t / 35) * 4
@@ -5733,7 +5962,7 @@ while running:
                 if warp["timer"] >= 180:
                     warp.update(mode=None, wait=1800)
             else:
-                keys = pygame.key.get_pressed()
+                keys = steer(pygame.key.get_pressed(), player_x)
                 velocity += (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * ENGINES[ship["engine"]][1]
                 velocity *= ENGINES[ship["engine"]][2]
                 player_x = max(25, min(WIDTH - 25, player_x + velocity))
@@ -5785,7 +6014,7 @@ while running:
                 if ship["gun"]:
                     message_line(arsenal.status(), HEIGHT - 110)
                 draw_ship(int(player_x), HEIGHT - 35)
-                icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:E"
+                icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:" + key_name("E")
                 glass_button(WARP_OUT_BUTTON, "Warp out", MINT, size=28, lit=True, icon=icon)
                 for row, text in enumerate((warp["message"], f"Credits: {extra['credits']}")):
                     screen.blit(font.render(text, True, (255, 255, 255)), (10, 10 + row * 28))
@@ -5897,7 +6126,7 @@ while running:
 
         # --- Update ---
         if not game_over:
-            keys = pygame.key.get_pressed()
+            keys = steer(pygame.key.get_pressed(), player_x)
             if keys[pygame.K_LEFT]:
                 velocity -= ENGINES[ship["engine"]][1]
             if keys[pygame.K_RIGHT]:
@@ -6007,7 +6236,7 @@ while running:
 
         if SHOW_BUTTONS and not game_over:
             glass_button(SAVE_BUTTON, "Save", MINT, size=24,
-                         icon=button_icon("ESC") if pad_in_use() else "key:K")
+                         icon=button_icon("ESC") if pad_in_use() else "key:" + key_name("K"))
 
         if not game_over:
             draw_status()
@@ -6016,7 +6245,7 @@ while running:
             message_line("Starbreaker ready!" if extra["artifacts"] >= ARTIFACTS_NEEDED else "Artifact piece found!",
                          HEIGHT // 2)
         if extra["artifacts"] >= ARTIFACTS_NEEDED and not game_over and not warp["mode"]:
-            icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:G"
+            icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:" + key_name("G")
             uses = extra["artifacts"] // ARTIFACTS_NEEDED
             glass_button(STARBREAKER_BUTTON, f"Starbreaker x{uses}" if uses > 1 else "Starbreaker", MINT, size=26, lit=True, icon=icon)
 
