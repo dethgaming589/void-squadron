@@ -75,6 +75,22 @@ test -d ~/royal-rescue/.git && git -C ~/royal-rescue pull || git clone https://g
 
 The first build needs an internet connection and takes a few minutes.
 
+## Extract and install a downloaded build
+
+If you downloaded the Linux build (from **Actions**, under **Artifacts**) into your Downloads folder, one command finds the newest one, extracts it into a new folder and installs it. It works with the `.zip` or the `.tar.gz`.
+
+**Void Squadron**
+
+```bash
+bash -c 'set -e; cd ~/Downloads; f=$(ls -t VoidSquadron-linux*.zip VoidSquadron-linux*.tar.gz 2>/dev/null | head -n 1); [ -n "$f" ] || { echo "No VoidSquadron-linux file in Downloads"; exit 1; }; d=$(mktemp -d VoidSquadron.XXXX); case "$f" in *.zip) unzip -q "$f" -d "$d"; tar -xzf "$d"/*.tar.gz -C "$d";; *) tar -xzf "$f" -C "$d";; esac; bash "$d"/VoidSquadron/install.sh'
+```
+
+**Royal Rescue**
+
+```bash
+bash -c 'set -e; cd ~/Downloads; f=$(ls -t RoyalRescue-linux*.zip RoyalRescue-linux*.tar.gz 2>/dev/null | head -n 1); [ -n "$f" ] || { echo "No RoyalRescue-linux file in Downloads"; exit 1; }; d=$(mktemp -d RoyalRescue.XXXX); case "$f" in *.zip) unzip -q "$f" -d "$d"; tar -xzf "$d"/*.tar.gz -C "$d";; *) tar -xzf "$f" -C "$d";; esac; bash "$d"/RoyalRescue/install.sh'
+```
+
 ## Run from the terminal
 
 After installing, type the game's command:
