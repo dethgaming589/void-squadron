@@ -6,40 +6,43 @@ A pixel-art space shooter by **dethdatgamer** (Deth Media), written in Python wi
 
 ## About the game
 
-Build your ship in the hangar, pick a pilot, and fly from galaxy to galaxy under real constellations.
+Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy under real constellations. You fly from inside the cockpit, land on planets to explore on foot, and risk tears in space for bigger rewards.
 
-- Cockpit battles with bosses, abilities and a skill tree
-- Wormholes with a trade ship, and risky dark holes and voids
-- Planet landings, both top-down and side-scrolling
-- Collect artifacts to call in the Starbreaker robot
+**In space**
+- Six galaxies, with a boss every third level
+- Six abilities: triple shot, slow, shield, light beam, tracking missiles and a clone
+- A skill tree, extra lives, auto-save and a top ten score list
+- Wormholes with hidden power-ups and a trade ship
+
+**Danger zones**
+- **Voids:** Crystal Swarm, Comet Wasps, survival or an infected boss. Three hits ends your run.
+- **Dark holes:** harder planet rounds with bonus loot
+
+**On the ground**
+- Top-down adventures and side-scrolling caverns
+- Four pilots, each with a special move
+- Collect three artifacts to call in the Starbreaker robot
+
+**Also**
+- Original music made by the game, or play your own songs
 - Keyboard, controller and touch controls
+- Full screen, windowed and hybrid display, with volume and resolution settings
 
-This repository holds two versions:
+## Two versions
 
 | Folder | Game |
 |---|---|
 | `void-squadron` | The original game |
-| `royal-rescue` | A version where you free captured princesses from the planet bosses and fly them home |
+| `royal-rescue` | Free captured princesses from the cavern bosses and fly them home |
 
-## About the maker
+## Install on Linux
 
-**dethdatgamer** is the creator of Void Squadron and the person behind Deth Media. The game's code and art were made with help from an AI assistant (Claude).
+This builds the game and adds it to your app launcher. It needs Python 3 and, the first time, an internet connection.
 
-## Controls (keyboard)
-
-| Key | Action |
-|---|---|
-| Arrows | Move |
-| Space | Fire |
-| Z X C V B N | Abilities |
-| T | Skill tree |
-| I | Open or shut the status box |
-| Up / Down | Enter a portal / land |
-| J | Jump (side-scroller) |
-| K | Save |
-| G | Starbreaker |
-| W | Leave a wormhole |
-| Esc | Settings |
+```
+bash void-squadron/install.sh
+bash royal-rescue/install.sh
+```
 
 ## Play from source
 
@@ -49,15 +52,28 @@ cd void-squadron
 python void_squadron.py
 ```
 
-## Install on Linux
+For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 
-```
-bash void-squadron/install.sh
-bash royal-rescue/install.sh
-```
+## Controls (keyboard)
 
-This builds the game and adds it to your app launcher.
+| Key | Action |
+|---|---|
+| Arrows | Move |
+| Space | Fire |
+| Z X C V B N | Abilities (on foot: Z special, X dash, C heal) |
+| T | Skill tree |
+| I | Open or shut the status box |
+| Up / Down | Enter a portal / land |
+| J | Jump (side-scroller) |
+| K | Save |
+| G | Starbreaker |
+| W | Leave a wormhole |
+| Esc | Settings |
 
 ## Builds
 
 Each push builds both games for Windows, Linux and Android. Open **Actions**, choose the latest run and download the files under **Artifacts**.
+
+## About the maker
+
+**dethdatgamer** is the creator of Void Squadron and the person behind Deth Media. The game's code and art were made with help from an AI assistant (Claude).
