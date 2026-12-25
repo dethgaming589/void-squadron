@@ -560,6 +560,7 @@ PLAY_MAP = dict(ARROWS, A=[pygame.K_SPACE, pygame.K_RETURN], B=[pygame.K_UP, pyg
                 Y=[pygame.K_x, pygame.K_h], LB=[pygame.K_c], RB=[pygame.K_v], LT=[pygame.K_b], RT=[pygame.K_n],
                 Back=[pygame.K_t], Start=[pygame.K_ESCAPE])
 HANGAR_MAP = dict(ARROWS, X=[pygame.K_1], Y=[pygame.K_2], B=[pygame.K_3], LB=[pygame.K_4], RB=[pygame.K_5],
+                  RT=[pygame.K_6], LT=[pygame.K_7], Back=[pygame.K_8],
                   A=[pygame.K_RETURN], Start=[pygame.K_ESCAPE])
 # side-scroll mode only: Cross / A jumps and Circle / B shoots
 SIDE_MAP = dict(PLAY_MAP, A=[JUMP, pygame.K_RETURN], B=[pygame.K_SPACE])
@@ -712,7 +713,7 @@ def setup_buttons():
 
 PAD_FOR = {"Z": "X", "X": "Y", "C": "LB", "V": "RB", "B": "LT", "N": "RT", "T": "Back",
            "UP": "B", "SPACE": "A", "ENTER": "A", "R": "B", "H": "Y", "ESC": "Start", "TAB": "RB"}
-HANGAR_FOR = {"1": "X", "2": "Y", "3": "B", "4": "LB", "5": "RB", "ENTER": "A", "ESC": "Start"}
+HANGAR_FOR = {"1": "X", "2": "Y", "3": "B", "4": "LB", "5": "RB", "6": "RT", "7": "LT", "8": "Back", "ENTER": "A", "ESC": "Start"}
 using_pad = False  # True while a controller is what you last used
 
 
@@ -731,7 +732,8 @@ def pad_in_use():
 def key_name(key, hangar=False):
     """The name to show on screen for a control: a keyboard key or a controller button."""
     if not pad_in_use():
-        return {"ENTER": "Enter", "ESC": "Esc", "SPACE": "Space"}.get(key, key)
+        return {"ENTER": "Enter", "ESC": "Esc", "SPACE": "Space", "UP": "W", "LEFT": "A", "DOWN": "S",
+                "RIGHT": "D"}.get(key, key)
     if key == "DOWN":
         return "D-pad down"
     action = (HANGAR_FOR if hangar else PAD_FOR).get(key)
@@ -749,7 +751,11 @@ def button_icon(key, hangar=False):
 
 
 def move_hint():
-    return f"Stick: move   Hold {key_name('SPACE')}: fire" if pad_in_use() else "Arrows: move   Hold Space: fire"
+    return f"Stick: move   Hold {key_name('SPACE')}: fire" if pad_in_use() else "WASD: move   Hold Space: fire"
+
+
+WASD = {pygame.K_w: pygame.K_UP, pygame.K_a: pygame.K_LEFT, pygame.K_s: pygame.K_DOWN, pygame.K_d: pygame.K_RIGHT}
+ARROW_LETTER = {arrow: letter for letter, arrow in WASD.items()}
 
 
 def translate(events):
@@ -788,6 +794,8 @@ def translate(events):
                 using_pad = False
                 if event.key == pygame.K_i:
                     toggle_status()
+                if event.key in WASD:  # keeps the typed letter, for typing a folder name
+                    event = pygame.event.Event(pygame.KEYDOWN, dict(event.dict, key=WASD[event.key]))
             out.append(event)
             continue
         if (event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN) and STATUS_RECT.collidepoint(x, y)
@@ -998,7 +1006,7 @@ class HeldKeys:
         self.keys = real_pressed()
 
     def __getitem__(self, key):
-        return key in fingers.values() or self.keys[key]
+        return key in fingers.values() or self.keys[key] or (key in ARROW_LETTER and self.keys[ARROW_LETTER[key]])
 
 
 # every screen in the game uses these three, so they all get touch support
@@ -1127,6 +1135,12 @@ COLORS = [("Gold", (255, 190, 60)), ("Mint", (110, 230, 170)),
           ("Coral", (255, 110, 110)), ("Sky", (100, 180, 255))]
 # (name, thrust, friction)
 ENGINES = [("Balanced", 3.2, 0.7), ("Zippy", 5.0, 0.65), ("Glider", 1.4, 0.85)]
+# (name, lean of each beam, extra frames between shots, boss damage per beam, extra reach to each side)
+GUNS = [("Pulse", [0], 0, 1, 0), ("Twin", [-0.06, 0.06], 10, 1, 0),
+        ("Scatter", [-0.2, 0, 0.2], 9, 1, 0), ("Lance", [0], 16, 3, 16)]
+# (name, extra frames between shots, aim assist strength)
+GUN_MODS = [("Standard", 0, 1.0), ("Rapid, no aim help", -5, 0), ("Seeker, slower", 5, 2.0)]
+BEAM_COLORS = [("Ruby", (255, 40, 90)), ("Cyan", (40, 200, 255)), ("Lime", (90, 240, 70)), ("Violet", (190, 90, 255))]
 # (name, hearts, walking speed, frames between shots, color)
 PILOTS = [
     ("Nova the Ranger", 3, 4, 14, (255, 190, 60)),
@@ -1134,7 +1148,7 @@ PILOTS = [
     ("Pip the Scout", 2, 6, 10, (120, 230, 120)),
     ("Bolt the Robot", 4, 4, 18, (100, 200, 255)),
 ]
-ship = {"hull": 0, "color": 0, "engine": 0, "pilot": 0}
+ship = {"hull": 0, "color": 0, "engine": 0, "pilot": 0, "gun": 0, "mod": 0, "beam": 0}
 
 
 # pixel ships to match the characters, one per hull, nose up
@@ -1237,8 +1251,9 @@ def load_save():
             with open(SAVE_FILE) as file:
                 data = json.load(file)
             int(data["score"]), int(data["next_boss"]), set(data["extra"]["skills"])
-            for part, options in (("hull", HULLS), ("color", COLORS), ("engine", ENGINES), ("pilot", PILOTS)):
-                data["ship"][part] %= len(options)
+            for part, options in (("hull", HULLS), ("color", COLORS), ("engine", ENGINES), ("pilot", PILOTS),
+                                  ("gun", GUNS), ("mod", GUN_MODS), ("beam", BEAM_COLORS)):
+                data["ship"][part] = data["ship"].get(part, 0) % len(options)  # older saves have no guns
         except (OSError, ValueError, KeyError, TypeError):
             data = None
         save_cache[:] = [True, data]
@@ -1432,23 +1447,27 @@ def draw_hangar():
         f"{key_name('2', True)} - Color: {COLORS[ship['color']][0]}",
         f"{key_name('3', True)} - Engine: {ENGINES[ship['engine']][0]}",
         f"{key_name('4', True)} - Character: {PILOTS[ship['pilot']][0]}",
+        f"{key_name('6', True)} - Gun: {GUNS[ship['gun']][0]}",
+        f"{key_name('7', True)} - Mod: {GUN_MODS[ship['mod']][0]}",
+        f"{key_name('8', True)} - Beam: {BEAM_COLORS[ship['beam']][0]}",
         "Hearts {}  Speed {}  Reload {}".format(*PILOTS[ship['pilot']][1:4]),
         f"Special: {SPECIALS[ship['pilot']]}",
         f"Press {key_name('ENTER', True)} to launch",
         f"{key_name('ESC')}: settings" if pad_in_use() else "Esc or SET: settings",
     ]
-    badges = {1: ("1", AQUA), 2: ("2", PINK), 3: ("3", SUN), 4: ("4", PLUM), 7: ("ENTER", MINT), 8: ("ESC", PLUM)}
+    badges = {1: ("1", AQUA), 2: ("2", PINK), 3: ("3", SUN), 4: ("4", PLUM), 5: ("6", AQUA), 6: ("7", PINK),
+              7: ("8", SUN), 10: ("ENTER", MINT), 11: ("ESC", PLUM)}
     for row, text in enumerate(lines):
-        y = 90 + row * 50
+        y = 62 + row * 39
         if row in badges:
             key, tint = badges[row]
-            if 1 <= row <= 4:
+            if 1 <= row <= 7:
                 text = text.split(" - ", 1)[1]
-            elif row == 7:
+            elif row == 10:
                 text = "Launch"
             else:
                 text = "Settings"
-            glass_button((70, y - 23, WIDTH - 140, 46), text, tint, icon=button_icon(key, True), lit=row == 7)
+            glass_button((70, y - 18, WIDTH - 140, 36), text, tint, icon=button_icon(key, True), lit=row == 10, size=28)
         else:
             label = (title_font if row == 0 else font).render(text, True, MINT if row == 0 else (255, 255, 255))
             screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
@@ -1962,7 +1981,7 @@ def draw_cockpit():
                 path.insert(0, project(beam_target[0], beam_target[1], player_x)[:2])
             for gun in (80, WIDTH - 80):
                 points = [(gun, HEIGHT - 110)] + path
-                pixel_beam(points, (255, 40, 90))
+                pixel_beam(points, BEAM_COLORS[ship["beam"]][1])
             if len(path) > 1:
                 pixel_burst(path[0][0], path[0][1], 8 + time_left * 1.5, (255, 90, 120))
     if warp["portal"] and not game_over:
@@ -4837,7 +4856,7 @@ def device_prompt(blink):
         words, icon = "to start", button_icon("ENTER", True)
     glass_button((150, panel.y + 34, WIDTH - 300, 60), words, accent, icon=icon, lit=blink, size=36)
     if device == "PC":
-        help_text = "Arrows: move    Space: fire    Esc: settings"
+        help_text = "WASD: move    Space: fire    Esc: settings"
     elif device == "Touch":
         help_text = "Arrows: move    FIRE: shoot    SET: settings"
     else:
@@ -5137,7 +5156,10 @@ while running:
                     for key, part, options in ((pygame.K_1, "hull", HULLS),
                                                (pygame.K_2, "color", COLORS),
                                                (pygame.K_3, "engine", ENGINES),
-                                               (pygame.K_4, "pilot", PILOTS)):
+                                               (pygame.K_4, "pilot", PILOTS),
+                                               (pygame.K_6, "gun", GUNS),
+                                               (pygame.K_7, "mod", GUN_MODS),
+                                               (pygame.K_8, "beam", BEAM_COLORS)):
                         if event.key == key:
                             ship[part] = (ship[part] + 1) % len(options)
                     if event.key == pygame.K_RETURN:
@@ -5193,7 +5215,7 @@ while running:
                 velocity = 0.0
                 continue
             if warp["mode"] == "bonus" and not game_over and (
-                    (event.type == pygame.KEYDOWN and event.key in (pygame.K_w, pygame.K_g))
+                    (event.type == pygame.KEYDOWN and event.key in (pygame.K_e, pygame.K_g))
                     or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                         and WARP_OUT_BUTTON.collidepoint(to_game(*event.pos)))):
                 warp.update(mode="leave", timer=0)
@@ -5226,13 +5248,15 @@ while running:
                 starbreaker_requested = True
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_SPACE and not game_over:
-                    if not shots or shots[0][1] <= BEAM_TIME - (9 if warp["rapid"] else BEAM_GAP - (6 if 1 in extra["skills"] else 0)):
+                    gun, mod = GUNS[ship["gun"]], GUN_MODS[ship["mod"]]
+                    wait = max(7, (9 if warp["rapid"] else BEAM_GAP - (6 if 1 in extra["skills"] else 0)) + gun[2] + mod[1])
+                    if not shots or shots[0][1] <= BEAM_TIME - wait:
                         # each beam is [lean, time left]
-                        leans = [-0.25, 0, 0.25] if active["Z Triple"] else [0]
+                        leans = [-0.3] + gun[1] + [0.3] if active["Z Triple"] else list(gun[1])
                         # aim assist: bend the beam onto the closest enemy that is almost in line
                         nose = HEIGHT - 70
                         near = [e for e in ([boss] if boss else blobs)
-                                if 0 < e["y"] < nose - 30 and abs(e["x"] - player_x) < AIM_ASSIST]
+                                if 0 < e["y"] < nose - 30 and abs(e["x"] - player_x) < AIM_ASSIST * mod[2]]
                         beam_target = None
                         if near:
                             e = max(near, key=lambda e: e["y"])
@@ -5301,7 +5325,7 @@ while running:
                 up = HEIGHT - 70 - boss["y"]
                 for lean, time_left in shots:
                     if time_left == BEAM_TIME - 1 and min(abs(boss["x"] - gx - lean * up) for gx in gun_positions()) < 65:
-                        boss["health"] -= 2 if 2 in extra["skills"] else 1
+                        boss["health"] -= (2 if 2 in extra["skills"] else 1) * GUNS[ship["gun"]][3]
                 if active["V Light"] and abs(boss["x"] - player_x) < 110:
                     boss["health"] -= 0.24 if 17 in extra["skills"] else 0.12
                 if boss["y"] > HEIGHT - 110:
@@ -5407,11 +5431,11 @@ while running:
                         item["y"] = 100  # missed it: it drops again
                 for shot in shots:
                     if shot[1] > 0:
-                        pixel_beam([(player_x, HEIGHT - 70), (player_x + shot[0] * (HEIGHT - 70), 0)], (255, 40, 90))
+                        pixel_beam([(player_x, HEIGHT - 70), (player_x + shot[0] * (HEIGHT - 70), 0)], BEAM_COLORS[ship["beam"]][1])
                     shot[1] -= 1
-                shots = [b for b in shots if b[1] > BEAM_TIME - BEAM_GAP]
+                shots = [b for b in shots if b[1] > BEAM_TIME - 45]
                 draw_ship(int(player_x), HEIGHT - 35)
-                icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:W"
+                icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:E"
                 glass_button(WARP_OUT_BUTTON, "Warp out", MINT, size=28, lit=True, icon=icon)
                 for row, text in enumerate((warp["message"], f"Credits: {extra['credits']}")):
                     screen.blit(font.render(text, True, (255, 255, 255)), (10, 10 + row * 28))
@@ -5536,7 +5560,7 @@ while running:
 
             for shot in shots:
                 shot[1] -= 1
-            shots = [s for s in shots if s[1] > BEAM_TIME - BEAM_GAP]
+            shots = [s for s in shots if s[1] > BEAM_TIME - 45]
 
             level = level_of(score)
             speed = min(TOP_SPEED, START_SPEED + (level - 1) * SPEED_PER_LEVEL) * (0.85 if 8 in extra["skills"] else 1)
@@ -5564,7 +5588,7 @@ while running:
                 # Is this enemy touching a beam that is switched on?
                 up = HEIGHT - 70 - blob["y"]  # distance above the ship's nose
                 for lean, time_left in shots:
-                    if time_left > 0 and blob["y"] > 0 and up > 0 and min(abs(blob["x"] - gx - lean * up) for gx in gun_positions()) < (36 if 3 in extra["skills"] else 22):
+                    if time_left > 0 and blob["y"] > 0 and up > 0 and min(abs(blob["x"] - gx - lean * up) for gx in gun_positions()) < (36 if 3 in extra["skills"] else 22) + GUNS[ship["gun"]][4]:
                         blob.update(new_blob())
                         score += 1
                         break

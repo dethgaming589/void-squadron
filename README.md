@@ -74,7 +74,7 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 
 | Key | Action |
 |---|---|
-| Arrows | Move |
+| W A S D or arrows | Move |
 | Space | Fire |
 | Z X C V B N | Abilities (on foot: Z special, X dash, C heal) |
 | T | Skill tree |
@@ -83,7 +83,8 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 | J | Jump (side-scroller) |
 | K | Save |
 | G | Starbreaker |
-| W | Leave a wormhole |
+| E | Leave a wormhole |
+| 6 7 8 (hangar) | Change gun, gun mod and beam color |
 | Esc | Settings |
 
 ## Builds
