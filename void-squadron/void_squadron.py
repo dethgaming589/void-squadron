@@ -1934,10 +1934,10 @@ def draw_cockpit():
         art = boss["art"]
         size = (max(8, int(art.get_width() * 4.6 * k)), max(8, int(art.get_height() * 4.6 * k)))
         screen.blit(pygame.transform.scale(art, size), pygame.Rect((0, 0), size).move(sx - size[0] // 2, sy - size[1] // 2))
-        pygame.draw.rect(screen, (80, 30, 30), (130, 128, 280, 12))
-        pygame.draw.rect(screen, (255, 70, 90), (130, 128, max(0, 280 * boss["health"] / boss["max"]), 12))
+        pygame.draw.rect(screen, (80, 30, 30), (110, 128, 280, 12))
+        pygame.draw.rect(screen, (255, 70, 90), (110, 128, max(0, 280 * boss["health"] / boss["max"]), 12))
         label = ToonFont(None, 24).render(boss["name"], True, boss["color"])
-        screen.blit(label, label.get_rect(center=(270, 154)))
+        screen.blit(label, label.get_rect(center=(250, 154)))
     else:
         for blob in sorted(blobs, key=lambda b: b["y"]):  # nearest drawn last
             if blob["y"] > 0:
@@ -2583,9 +2583,9 @@ def draw_cockpit_aura():
 
 
 def corner_line(text, y):
-    """A smaller message in the top right, clear of your hearts."""
+    """A smaller message in the top left; the status box has the right."""
     label = ToonFont(None, 28).render(text, True, (255, 255, 255))
-    screen.blit(label, label.get_rect(topright=(WIDTH - 10, y)))
+    screen.blit(label, label.get_rect(topleft=(10, y)))
 
 
 def message_line(text, y):
@@ -3088,10 +3088,10 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         corner_line("Beat the Cave Warden!" if fighting else
                     "Open the chest!" if boss["health"] <= 0 else "Head right to the boss", 52)
         if fighting:
-            pygame.draw.rect(screen, (80, 30, 30), (220, 130, 300, 12))
-            pygame.draw.rect(screen, (255, 70, 90), (220, 130, 300 * boss["health"] / warden_full, 12))
-        pygame.draw.rect(screen, (80, 80, 110), (220, 105, 300, 6))  # progress bar
-        pygame.draw.circle(screen, (255, 230, 80), (220 + int(300 * x / CAVE_LENGTH), 108), 7)
+            pygame.draw.rect(screen, (80, 30, 30), (60, 130, 300, 12))
+            pygame.draw.rect(screen, (255, 70, 90), (60, 130, 300 * boss["health"] / warden_full, 12))
+        pygame.draw.rect(screen, (80, 80, 110), (60, 105, 300, 6))  # progress bar
+        pygame.draw.circle(screen, (255, 230, 80), (60 + int(300 * x / CAVE_LENGTH), 108), 7)
         message_line(f"{planet} Caverns", HEIGHT - 30)
         pygame.display.flip()
         clock.tick(60)
@@ -3361,7 +3361,7 @@ def run_fleet(level):
         clock.tick(60)
 
 
-STATUS_RECT = pygame.Rect(WIDTH - 196, 146, 190, 28)  # between the boss bars and the radar
+STATUS_RECT = pygame.Rect(WIDTH - 196, 8, 190, 28)  # the top right corner
 status_seen = -1000  # when the box was last on screen, so clicks only count while it is
 
 
@@ -3374,6 +3374,7 @@ def draw_status(hearts=None, on_foot=False):
     """A drop-down box on the right: health, lives and artifacts. I, L3 or a click opens and shuts it."""
     global status_seen
     status_seen = pygame.time.get_ticks()
+    STATUS_RECT.y = 62 if warp["mode"] == "bonus" else 8  # the Warp out button has the corner in there
     opened = settings.get("status_open", True)
     icon = ("pad:L3" if pad_type() != "Xbox" else "pad:LS") if pad_in_use() else "key:I"
     glass_button(STATUS_RECT, "Status", MINT, size=22, icon=icon)
@@ -3661,8 +3662,8 @@ def run_infection(level):
         if safe % 10 < 5:
             draw_ship(int(x), HEIGHT - 45)
         draw_status(hearts, False)
-        pygame.draw.rect(screen, (60, 20, 70), (130, 122, 340, 12))
-        pygame.draw.rect(screen, (170, 255, 90), (130, 122, max(0, 340 * health / full), 12))
+        pygame.draw.rect(screen, (60, 20, 70), (40, 122, 340, 12))
+        pygame.draw.rect(screen, (170, 255, 90), (40, 122, max(0, 340 * health / full), 12))
         message_line(name, 100)
         if t < 150:
             message_line("INSIDE THE VOID", HEIGHT // 2)
