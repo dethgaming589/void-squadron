@@ -75,7 +75,8 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 | Key | Action |
 |---|---|
 | W A S D or arrows | Move |
-| Space | Fire |
+| Space | Fire (tap for pistols and other one-shot guns, hold for automatics) |
+| R | Reload |
 | Z X C V B N | Abilities (on foot: Z special, X dash, C heal) |
 | T | Skill tree |
 | I | Open or shut the status box |

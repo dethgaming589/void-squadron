@@ -1135,13 +1135,200 @@ COLORS = [("Gold", (255, 190, 60)), ("Mint", (110, 230, 170)),
           ("Coral", (255, 110, 110)), ("Sky", (100, 180, 255))]
 # (name, thrust, friction)
 ENGINES = [("Balanced", 3.2, 0.7), ("Zippy", 5.0, 0.65), ("Glider", 1.4, 0.85)]
-# (name, lean of each beam, extra frames between shots, boss damage per beam, extra reach to each side)
-GUNS = [("Pulse", [0], 0, 1, 0), ("Twin", [-0.06, 0.06], 10, 1, 0),
-        ("Scatter", [-0.2, 0, 0.2], 9, 1, 0), ("Lance", [0], 16, 3, 16)]
-# (name, extra frames between shots, aim assist strength)
-GUN_MODS = [("Standard", 0, 1.0), ("Rapid, no aim help", -5, 0), ("Seeker, slower", 5, 2.0)]
 BEAM_COLORS = [("Ruby", (255, 40, 90)), ("Cyan", (40, 200, 255)), ("Lime", (90, 240, 70)), ("Violet", (190, 90, 255))]
 # (name, hearts, walking speed, frames between shots, color)
+# ---- Guns: each fires the way that kind of gun does ----
+def gun_type(name, delay, mag, reload, speed=16, reach=60, damage=1.0, spread=0.01, pellets=1,
+             auto=False, burst=1, pierce=False, blast=0, sound="laser"):
+    return dict(name=name, delay=delay, mag=mag, reload=reload, speed=speed, reach=reach, damage=damage,
+                spread=spread, pellets=pellets, auto=auto, burst=burst, pierce=pierce, blast=blast, sound=sound)
+
+
+# delay, reload: frames (60 = 1 second); reach: frames a shot flies; spread: radians each side
+GUNS = [
+    gun_type("Laser", 18, 0, 0, damage=1),  # the ship's own beam (a simple blaster on foot)
+    gun_type("Pistol", 9, 12, 55, speed=17, reach=45, spread=0.012, sound="pistol"),
+    gun_type("SMG", 4, 30, 75, speed=15, reach=34, damage=0.4, spread=0.09, auto=True, sound="smg"),
+    gun_type("Assault rifle", 6, 30, 105, speed=20, reach=50, damage=0.6, spread=0.02, auto=True, sound="rifle"),
+    gun_type("Burst rifle", 24, 24, 100, speed=21, reach=50, damage=0.7, spread=0.012, burst=3, sound="rifle"),
+    gun_type("Shotgun", 42, 6, 26, speed=14, reach=26, damage=0.6, spread=0.2, pellets=8, sound="shotgun"),
+    gun_type("Sniper rifle", 55, 5, 150, speed=34, reach=30, damage=5, spread=0, pierce=True, sound="sniper"),
+    gun_type("Machine gun", 14, 100, 260, speed=18, reach=48, damage=0.4, spread=0.06, auto=True, sound="mg"),
+    gun_type("Rocket launcher", 30, 1, 110, speed=3, reach=90, damage=6, spread=0, blast=85, sound="missile"),
+]
+# (name, magazine size, reload time, spread, time between shots): each a multiplier
+GUN_MODS = [("Standard", 1, 1, 1, 1), ("Extended magazine", 1.5, 1.3, 1, 1),
+            ("Compensator", 1, 1, 0.5, 1.15), ("Quick reload", 0.75, 0.65, 1, 1)]
+
+
+class Firearm:
+    """One gun in use: its ammunition, rhythm, reloading and recoil."""
+    def __init__(self):
+        self.build = None
+        self.booms = []  # rocket explosions still on screen: [x, y, frames left]
+
+    def fit(self):
+        """Pick up whatever is chosen in the hangar, with a full magazine if it changed."""
+        build = (ship["gun"], ship["mod"])
+        if build != self.build:
+            self.build = build
+            self.gun, self.mod = GUNS[build[0]], GUN_MODS[build[1]]
+            self.size = max(1, round(self.gun["mag"] * self.mod[1])) if self.gun["mag"] else 0
+            self.ammo, self.wait, self.loading, self.queued, self.heat, self.flash = self.size, 0, 0, 0, 0.0, 0
+
+    def refill(self):
+        self.build = None
+        self.booms.clear()
+        self.fit()
+
+    def reload_time(self):
+        return max(8, int(self.gun["reload"] * self.mod[2]))
+
+    def reload(self):
+        self.fit()
+        if self.size and not self.loading and self.ammo < self.size:
+            self.loading, self.queued = self.reload_time(), 0
+            sfx("reload")
+
+    def status(self):
+        self.fit()
+        if not self.size:
+            return self.gun["name"]
+        return f"{self.gun['name']}  {self.ammo}/{self.size}" + ("  reloading" if self.loading else "")
+
+    def step(self, pressed, held, x, y, angle, pace=1.0):
+        """Run one frame. Returns the new bullets. pace below 1 fires and reloads faster."""
+        self.fit()
+        gun = self.gun
+        self.wait, self.flash = max(0, self.wait - 1), max(0, self.flash - 1)
+        if not held:
+            self.heat = max(0.0, self.heat - 0.35)  # recoil settles, the machine gun winds down
+        if self.loading:
+            self.loading -= 1
+            if not self.loading:
+                if gun["name"] == "Shotgun":  # shells go in one at a time
+                    self.ammo += 1
+                    sfx("reload")
+                    if self.ammo < self.size:
+                        self.loading = self.reload_time()
+                else:
+                    self.ammo = self.size
+            if pressed and gun["name"] == "Shotgun" and self.ammo:
+                self.loading = 0  # stop loading and shoot
+        shots = []
+        if self.queued and not self.wait:  # the rest of a burst
+            self.queued -= 1
+            shots = self.fire(x, y, angle, pace)
+        elif (held if gun["auto"] else pressed) and not self.wait and not self.loading:
+            if self.size and not self.ammo:
+                sfx("empty")
+                self.reload()
+            else:
+                self.queued = gun["burst"] - 1
+                shots = self.fire(x, y, angle, pace)
+        if self.size and not self.ammo and not self.loading:
+            self.reload()
+        return shots
+
+    def fire(self, x, y, angle, pace):
+        gun = self.gun
+        if self.size:
+            if not self.ammo:
+                self.queued = 0
+                return []
+            self.ammo -= 1
+        delay, spread = gun["delay"], gun["spread"] * self.mod[3]
+        if gun["name"] == "Machine gun":  # starts slow, then winds up
+            delay = max(4, delay - int(self.heat))
+        elif gun["auto"]:  # the longer you hold it, the more it climbs
+            spread *= 1 + min(self.heat, 12) / 4
+        self.heat += 1
+        self.wait = 3 if self.queued else max(2, int(delay * self.mod[4] * pace))
+        self.flash = 4
+        sfx(gun["sound"])
+        shots = []
+        for _ in range(gun["pellets"]):
+            way = angle + random.uniform(-spread, spread)
+            speed = gun["speed"] * (random.uniform(0.85, 1.1) if gun["pellets"] > 1 else 1)
+            shots.append(bullet(x, y, way, speed, gun))
+        return shots
+
+
+def bullet(x, y, angle, speed, gun):
+    return {"x": x, "y": y, "vx": math.cos(angle) * speed, "vy": math.sin(angle) * speed, "life": gun["reach"],
+            "damage": gun["damage"], "pierce": gun["pierce"], "blast": gun["blast"], "hit": []}
+
+
+def explode_round(round_, booms):
+    """A rocket goes off: from now on it is a blast that reaches everything near it."""
+    booms.append([round_["x"], round_["y"], 14])
+    sfx("boom")
+
+
+def fly(shots, booms):
+    """Move every bullet one frame. Rockets speed up, and go off at the end of their flight."""
+    for boom in booms[:]:
+        boom[2] -= 1
+        if boom[2] <= 0:
+            booms.remove(boom)
+    for b in shots[:]:
+        if b["blast"]:
+            pace = math.hypot(b["vx"], b["vy"]) or 1
+            gain = min(17, pace + 0.5) / pace
+            b["vx"], b["vy"] = b["vx"] * gain, b["vy"] * gain
+        b["x"] += b["vx"]
+        b["y"] += b["vy"]
+        b["life"] -= 1
+        if b["life"] <= 0:
+            shots.remove(b)
+            if b["blast"]:
+                explode_round(b, booms)
+
+
+def near_path(b, x, y, radius):
+    """Did the bullet pass within radius of (x, y) this frame? Fast bullets cannot skip over things."""
+    along = b["vx"] * b["vx"] + b["vy"] * b["vy"] or 1
+    back = max(0.0, min(1.0, ((b["x"] - x) * b["vx"] + (b["y"] - y) * b["vy"]) / along))
+    return math.hypot(b["x"] - b["vx"] * back - x, b["y"] - b["vy"] * back - y) < radius
+
+
+def shot_down(shots, booms, targets, where, radius):
+    """The ordinary enemies these bullets destroy. where(target) gives its middle."""
+    down = []
+    for b in shots[:]:
+        for target in targets:
+            if target in down or not near_path(b, *where(target), radius):
+                continue
+            if b["blast"]:
+                shots.remove(b)
+                explode_round(b, booms)
+                down += [t for t in targets if t not in down
+                         and math.hypot(where(t)[0] - b["x"], where(t)[1] - b["y"]) < b["blast"]]
+                break
+            down.append(target)
+            if not b["pierce"]:
+                shots.remove(b)
+                break
+    return down
+
+
+def shot_boss(shots, booms, test):
+    """Damage done to a boss by bullets for which test(bullet) is true."""
+    damage = 0
+    for b in shots[:]:
+        if test(b):
+            damage += b["damage"]
+            shots.remove(b)
+            if b["blast"]:
+                explode_round(b, booms)
+    return damage
+
+
+def draw_booms(booms, shift=0):
+    for x, y, left in booms:
+        pixel_burst(x - shift, y, 20 + (14 - left) * 5, (255, 140, 50))
+
+
 PILOTS = [
     ("Nova the Ranger", 3, 4, 14, (255, 190, 60)),
     ("Boulder the Guard", 5, 3, 20, (150, 160, 185)),
@@ -1447,7 +1634,7 @@ def draw_hangar():
         f"{key_name('2', True)} - Color: {COLORS[ship['color']][0]}",
         f"{key_name('3', True)} - Engine: {ENGINES[ship['engine']][0]}",
         f"{key_name('4', True)} - Character: {PILOTS[ship['pilot']][0]}",
-        f"{key_name('6', True)} - Gun: {GUNS[ship['gun']][0]}",
+        f"{key_name('6', True)} - Gun: {GUNS[ship['gun']]['name']}",
         f"{key_name('7', True)} - Mod: {GUN_MODS[ship['mod']][0]}",
         f"{key_name('8', True)} - Beam: {BEAM_COLORS[ship['beam']][0]}",
         "Hearts {}  Speed {}  Reload {}".format(*PILOTS[ship['pilot']][1:4]),
@@ -1646,6 +1833,14 @@ def make_audio():
         SOUNDS["hurt"] = synth([200], 0.35, 5000, "square", -0.6)
         SOUNDS["missile"] = synth([180], 0.4, 3500, "square", 1.5)
         SOUNDS["power"] = synth([523, 659, 784], 0.08, 4000)
+        SOUNDS["pistol"] = synth([1], 0.08, 3600, "noise")
+        SOUNDS["smg"] = synth([1], 0.05, 2600, "noise")
+        SOUNDS["rifle"] = synth([1], 0.09, 3400, "noise")
+        SOUNDS["mg"] = synth([1], 0.06, 3000, "noise")
+        SOUNDS["shotgun"] = synth([1], 0.28, 5200, "noise")
+        SOUNDS["sniper"] = synth([1], 0.4, 5600, "noise")
+        SOUNDS["reload"] = synth([180, 0, 320], 0.05, 3000, "square")
+        SOUNDS["empty"] = synth([1400], 0.03, 2000, "square")
     except pygame.error:
         print("No sound device found - playing without sound.")
 
@@ -2017,6 +2212,28 @@ def draw_cockpit():
             if blob["y"] > 0:
                 sx, sy, k = project(blob["x"], blob["y"], player_x)
                 put(drone_art(), sx, sy - 4 * k, k * 2.1)
+    if ship["gun"] and not game_over:
+        color = BEAM_COLORS[ship["beam"]][1]
+        for i, b in enumerate(slugs):
+            def seen(x, y):
+                sx, sy, k = project(x, y, player_x)
+                gone = max(0.0, min(1.0, (HEIGHT - 70 - y) / 220))
+                return ((80 if i % 2 else WIDTH - 80) * (1 - gone) + sx * gone,
+                        (HEIGHT - 110) * (1 - gone) + sy * gone), k
+            head, k = seen(b["x"], b["y"])
+            if b["blast"]:
+                draw_rocket(head[0], head[1], b["vx"], b["vy"], max(0.4, k * 1.4))
+            else:
+                tail = seen(b["x"] - b["vx"] * 1.6, b["y"] - b["vy"] * 1.6)[0]
+                pygame.draw.line(screen, color, tail, head, max(3, int(9 * k)))
+                pixel_shot(head[0], head[1], color, max(4, int(12 * k)))
+        for x, y, left in arsenal.booms:
+            sx, sy, k = project(x, y, player_x)
+            pixel_burst(sx, sy, max(8, (20 + (14 - left) * 5) * k * 1.3), (255, 140, 50))
+        if arsenal.flash:
+            for gun_x in (80, WIDTH - 80):
+                pixel_burst(gun_x, HEIGHT - 116, 8 + arsenal.flash * 3, (255, 190, 80))
+        message_line(arsenal.status(), HEIGHT - 196)
     if active["N Clone"]:
         clone_x = WIDTH - player_x
         sx, sy, k = project(clone_x, HEIGHT - 170, player_x)
@@ -3097,25 +3314,26 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             "health": warden_full, "hurt": 0}
     orbs, fighting, t = [], False, 0  # orbs are the boss's shots: [x, y, x speed, y speed]
     x, feet, fall, facing, grounded = 140, floor, 0.0, 1, True
-    safe_x, reload, safe, left_ship = x, 0, 60, False
+    safe_x, safe, left_ship = x, 60, False
     powers = new_powers(hearts)
 
     def spot(c):
         return (c[0], c[1] - 11)
 
-    bullets = []
+    weapon, bullets = Firearm(), []
     while True:
         play_music("cave")
+        pulled = False
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return None
             if event.type == pygame.KEYDOWN:
                 if event.key == JUMP and grounded:
                     fall = -12.0
-                if event.key == pygame.K_SPACE and reload == 0:
-                    bullets.append([x + facing * 24, feet - 18, facing * 11, 45])  # last number: range
-                    reload = fire_gap
-                    sfx("gun")
+                if event.key == pygame.K_SPACE:
+                    pulled = True
+                if event.key == pygame.K_r:
+                    weapon.reload()
                 before = powers["Z"]
                 hearts = use_power(powers, event.key, hearts, (x, feet - 18), crawlers, spot)
                 if fighting and powers["Z"] > before:  # your special also hurts the boss
@@ -3153,16 +3371,13 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             x, feet, fall = safe_x, floor, 0.0
             sfx("hurt")
 
-        reload, safe = max(0, reload - 1), max(0, safe - 1)
-        for bullet in bullets[:]:
-            bullet[0] += bullet[2]
-            bullet[3] -= 1
-            hit = next((c for c in crawlers if math.hypot(c[0] - bullet[0], c[1] - 11 - bullet[1]) < 24), None)
-            if hit:
-                crawlers.remove(hit)
-                sfx("boom")
-            if hit or bullet[3] <= 0:
-                bullets.remove(bullet)
+        safe = max(0, safe - 1)
+        bullets += weapon.step(pulled, keys[pygame.K_SPACE], x + facing * 24, feet - 18,
+                               0 if facing > 0 else math.pi, fire_gap / 14)
+        fly(bullets, weapon.booms)
+        for hit in shot_down(bullets, weapon.booms, crawlers, lambda c: (c[0], c[1] - 11), 24):
+            crawlers.remove(hit)
+            sfx("boom")
         for c in crawlers:
             c[0] += c[4] * (0 if powers["freeze"] else 2.2 if dark else 1.2)
             if not c[2] + 15 < c[0] < c[3] - 15:
@@ -3175,12 +3390,12 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         t += 1
         if fighting:
             boss["hurt"] = max(0, boss["hurt"] - 1)
-            for bullet in bullets[:]:
-                if abs(bullet[0] - boss["x"]) < 50 and boss["feet"] - 95 < bullet[1] < boss["feet"]:
-                    bullets.remove(bullet)
-                    boss["health"] -= WARDEN_DAMAGE
-                    boss["hurt"] = 5
-                    sfx("boom")
+            damage = shot_boss(bullets, weapon.booms, lambda b: abs(b["x"] - boss["x"]) < 50
+                               and boss["feet"] - 95 < b["y"] < boss["feet"])
+            if damage:
+                boss["health"] -= WARDEN_DAMAGE * damage
+                boss["hurt"] = 5
+                sfx("boom")
             if not powers["freeze"]:
                 boss["facing"] = 1 if x > boss["x"] else -1
                 boss["x"] = max(arena + 60, min(CAVE_LENGTH - 60, boss["x"] + boss["facing"] * 1.5))
@@ -3238,8 +3453,10 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         draw_ship(parked_x - cam, floor - 28)
         for cx, top, _, _, _ in crawlers:
             draw_bug(cx - cam, top - 11)
-        for bx, by, _, _ in bullets:
-            pixel_shot(bx - cam, by, (90, 225, 255))
+        for shot in bullets:
+            pixel_shot(shot["x"] - cam, shot["y"], (90, 225, 255), 7)
+        draw_booms(weapon.booms, cam)
+        message_line(weapon.status(), HEIGHT - 58)
         if safe % 10 < 5:
             sx = int(x - cam)
             draw_explorer(sx, int(feet - 18), (facing, 0))
@@ -4187,8 +4404,8 @@ def run_surface(score, dark=None):
         finally:
             side_scrolling = False
             fingers.clear()
-    reload, safe, prize, opened_chest = 0, 60, 0, False
-    bullets = []  # each is [x, y, x speed, y speed]
+    safe, prize, opened_chest = 60, 0, False
+    weapon, bullets = Firearm(), []
     rocks = [pygame.Rect(random.choice([60, 180, 360, 480]), row, 60, 45) for row in (180, 300, 430)]
     crawlers = [[random.randint(60, 540), random.randint(90, 380)] for _ in range(11 if dark else 5)]
     chest = pygame.Rect(WIDTH // 2 - 25, 60, 50, 36)
@@ -4201,15 +4418,16 @@ def run_surface(score, dark=None):
 
     while True:
         play_music("surface")
+        pulled = False
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return None
             if event.type == pygame.KEYDOWN:
                 hearts = use_power(powers, event.key, hearts, (x, y), crawlers, spot)
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE and reload == 0:
-                bullets.append([x + facing[0] * 24, y + facing[1] * 24, facing[0] * 10, facing[1] * 10])
-                reload = fire_gap
-                sfx("gun")
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
+                pulled = True
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_r:
+                weapon.reload()
 
         keys = pygame.key.get_pressed()
         dx = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
@@ -4225,17 +4443,19 @@ def run_surface(score, dark=None):
                 x = max(20, min(WIDTH - 20, x + step_x))
                 y = max(40, min(HEIGHT - 20, y + step_y))
 
-        reload, safe = max(0, reload - 1), max(0, safe - 1)
-        for bullet in bullets[:]:
-            bullet[0] += bullet[2]
-            bullet[1] += bullet[3]
-            hit = next((c for c in crawlers if math.hypot(c[0] - bullet[0], c[1] - bullet[1]) < 20), None)
-            if hit:
-                crawlers.remove(hit)
-                sfx("boom")
-            off = not (0 < bullet[0] < WIDTH and 0 < bullet[1] < HEIGHT)
-            if hit or off or any(r.collidepoint(bullet[0], bullet[1]) for r in rocks):
-                bullets.remove(bullet)
+        safe = max(0, safe - 1)
+        bullets += weapon.step(pulled, keys[pygame.K_SPACE], x + facing[0] * 24, y + facing[1] * 24,
+                               math.atan2(facing[1], facing[0]), fire_gap / 14)
+        fly(bullets, weapon.booms)
+        for hit in shot_down(bullets, weapon.booms, crawlers, lambda c: (c[0], c[1]), 20):
+            crawlers.remove(hit)
+            sfx("boom")
+        for shot in bullets[:]:
+            if not (0 < shot["x"] < WIDTH and 0 < shot["y"] < HEIGHT) or any(
+                    r.collidepoint(shot["x"], shot["y"]) for r in rocks):
+                bullets.remove(shot)
+                if shot["blast"]:
+                    explode_round(shot, weapon.booms)
         for c in crawlers[:]:
             dist = math.hypot(x - c[0], y - c[1]) or 1
             if powers["freeze"]:
@@ -4272,8 +4492,10 @@ def run_surface(score, dark=None):
         draw_ship(WIDTH // 2, 655)
         for cx, cy in crawlers:
             draw_bug(cx, cy)
-        for bullet in bullets:
-            pixel_shot(bullet[0], bullet[1], (90, 225, 255))
+        for shot in bullets:
+            pixel_shot(shot["x"], shot["y"], (90, 225, 255), 7)
+        draw_booms(weapon.booms)
+        message_line(weapon.status(), HEIGHT - 26)
         if safe % 10 < 5:  # blink after being hurt
             draw_explorer(x, y, facing)
             pixel_gun(x, y + 4, facing)
@@ -5134,6 +5356,7 @@ def title_screen():
 
 
 in_hangar = True
+arsenal, slugs, trigger_pressed = Firearm(), [], False  # your gun and its bullets in flight
 make_audio()
 apply_audio()
 last_score = 0
@@ -5247,16 +5470,20 @@ while running:
                         and STARBREAKER_BUTTON.collidepoint(to_game(*event.pos)))):
                 starbreaker_requested = True
             if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE and not game_over:
-                    gun, mod = GUNS[ship["gun"]], GUN_MODS[ship["mod"]]
-                    wait = max(7, (9 if warp["rapid"] else BEAM_GAP - (6 if 1 in extra["skills"] else 0)) + gun[2] + mod[1])
+                if event.key == pygame.K_SPACE and not game_over and ship["gun"]:
+                    trigger_pressed = True
+                if event.key == pygame.K_r and not game_over and ship["gun"]:
+                    arsenal.reload()
+                if event.key == pygame.K_SPACE and not game_over and not ship["gun"]:
+                    wait = 9 if warp["rapid"] else BEAM_GAP - (6 if 1 in extra["skills"] else 0)
+                    wait = int(wait * GUN_MODS[ship["mod"]][4])
                     if not shots or shots[0][1] <= BEAM_TIME - wait:
                         # each beam is [lean, time left]
-                        leans = [-0.3] + gun[1] + [0.3] if active["Z Triple"] else list(gun[1])
+                        leans = [-0.25, 0, 0.25] if active["Z Triple"] else [0]
                         # aim assist: bend the beam onto the closest enemy that is almost in line
                         nose = HEIGHT - 70
                         near = [e for e in ([boss] if boss else blobs)
-                                if 0 < e["y"] < nose - 30 and abs(e["x"] - player_x) < AIM_ASSIST * mod[2]]
+                                if 0 < e["y"] < nose - 30 and abs(e["x"] - player_x) < AIM_ASSIST]
                         beam_target = None
                         if near:
                             e = max(near, key=lambda e: e["y"])
@@ -5294,6 +5521,24 @@ while running:
                     for name in ABILITIES:
                         active[name] = cooldown[name] = 0
 
+        # --- your gun: pull the trigger, move the bullets ---
+        if in_hangar:
+            slugs.clear()
+            arsenal.refill()
+        elif game_over or warp["mode"] not in (None, "bonus"):
+            slugs.clear()
+        elif ship["gun"] and not extra["open"]:
+            fired = arsenal.step(trigger_pressed, pygame.key.get_pressed()[pygame.K_SPACE], player_x, HEIGHT - 70,
+                                 -math.pi / 2, (0.5 if warp["rapid"] else 1) * (0.75 if 1 in extra["skills"] else 1))
+            if fired and active["Z Triple"]:  # two extra shots, angled out
+                fired += [bullet(player_x, HEIGHT - 70, -math.pi / 2 + lean, GUNS[ship["gun"]]["speed"], GUNS[ship["gun"]])
+                          for lean in (-0.25, 0.25)]
+            if active["N Clone"]:
+                fired += [dict(b, x=WIDTH - b["x"], vx=-b["vx"], hit=[]) for b in fired]
+            slugs += fired
+            fly(slugs, arsenal.booms)
+        trigger_pressed = False
+
         if not game_over and not in_hangar:
             # --- Missiles steer toward the nearest target ---
             targets = [boss] if boss else [b for b in blobs if b["y"] > 0]
@@ -5325,7 +5570,10 @@ while running:
                 up = HEIGHT - 70 - boss["y"]
                 for lean, time_left in shots:
                     if time_left == BEAM_TIME - 1 and min(abs(boss["x"] - gx - lean * up) for gx in gun_positions()) < 65:
-                        boss["health"] -= (2 if 2 in extra["skills"] else 1) * GUNS[ship["gun"]][3]
+                        boss["health"] -= 2 if 2 in extra["skills"] else 1
+                wide = 75 if 3 in extra["skills"] else 62
+                boss["health"] -= (2 if 2 in extra["skills"] else 1) * shot_boss(
+                    slugs, arsenal.booms, lambda b: near_path(b, boss["x"], boss["y"], wide + b["blast"] // 4))
                 if active["V Light"] and abs(boss["x"] - player_x) < 110:
                     boss["health"] -= 0.24 if 17 in extra["skills"] else 0.12
                 if boss["y"] > HEIGHT - 110:
@@ -5407,7 +5655,8 @@ while running:
                     screen.blit(hint, hint.get_rect(center=(STORE_X, STORE_Y + 62)))
                 for item in warp["items"][:]:
                     if not item["found"]:
-                        if any(t > 0 and abs(item["x"] - player_x - lean * (HEIGHT - 70 - item["y"])) < 30 for lean, t in shots):
+                        if any(t > 0 and abs(item["x"] - player_x - lean * (HEIGHT - 70 - item["y"])) < 30
+                               for lean, t in shots) or any(near_path(b, item["x"], item["y"], 30) for b in slugs):
                             item["found"] = True
                         elif warp["timer"] % 90 < 10:  # a faint glint gives a clue
                             draw_star(item["x"], item["y"], 2, (255, 255, 255))
@@ -5434,6 +5683,11 @@ while running:
                         pixel_beam([(player_x, HEIGHT - 70), (player_x + shot[0] * (HEIGHT - 70), 0)], BEAM_COLORS[ship["beam"]][1])
                     shot[1] -= 1
                 shots = [b for b in shots if b[1] > BEAM_TIME - 45]
+                for b in slugs:
+                    pixel_shot(b["x"], b["y"], BEAM_COLORS[ship["beam"]][1], 6 if GUNS[ship["gun"]]["pellets"] > 1 else 9)
+                draw_booms(arsenal.booms)
+                if ship["gun"]:
+                    message_line(arsenal.status(), HEIGHT - 110)
                 draw_ship(int(player_x), HEIGHT - 35)
                 icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:E"
                 glass_button(WARP_OUT_BUTTON, "Warp out", MINT, size=28, lit=True, icon=icon)
@@ -5588,7 +5842,7 @@ while running:
                 # Is this enemy touching a beam that is switched on?
                 up = HEIGHT - 70 - blob["y"]  # distance above the ship's nose
                 for lean, time_left in shots:
-                    if time_left > 0 and blob["y"] > 0 and up > 0 and min(abs(blob["x"] - gx - lean * up) for gx in gun_positions()) < (36 if 3 in extra["skills"] else 22) + GUNS[ship["gun"]][4]:
+                    if time_left > 0 and blob["y"] > 0 and up > 0 and min(abs(blob["x"] - gx - lean * up) for gx in gun_positions()) < (36 if 3 in extra["skills"] else 22):
                         blob.update(new_blob())
                         score += 1
                         break
@@ -5596,6 +5850,15 @@ while running:
                 if active["V Light"] and blob["y"] > 0 and abs(blob["x"] - player_x) < 60:
                     blob.update(new_blob())
                     score += 1
+
+                if blob["y"] > 0 and slugs and shot_down(slugs, arsenal.booms, [blob], lambda b: (b["x"], b["y"]),
+                                                       36 if 3 in extra["skills"] else 24):
+                    blob.update(new_blob())
+                    score += 1
+                for boom in arsenal.booms:  # anything inside a fresh blast goes too
+                    if boom[2] == 14 - 1 and blob["y"] > 0 and math.hypot(blob["x"] - boom[0], blob["y"] - boom[1]) < 85:
+                        blob.update(new_blob())
+                        score += 1
 
                 if blob["y"] > HEIGHT - 60:
                     if active["C Shield"]:
