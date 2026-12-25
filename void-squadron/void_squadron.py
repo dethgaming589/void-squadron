@@ -3201,15 +3201,15 @@ def pixel_shot(x, y, color, size=10):
 
 # Each gun seen from the side, pointing right. K dark metal, M metal, H highlight, W wood, G glow, R red, O olive
 HAND_GUNS = [
-    ["..HHH...", "MMMMMGG.", ".KK....."],                                                  # blaster
-    ["HHHHHH", "KKKKKK", "KW....", "WW...."],                                              # pistol
-    ["..HHHHH..", "KKMMMMMKK", "..W.KK...", "....KK..."],                                  # SMG
-    ["....KK......", "WWMMMMMMMKKK", "WW.W.KK.WW..", ".....KK.....", "......K....."],      # assault rifle
-    ["...GG.....", "MMMMMMMMKK", "KK.WKKK...", "K...KK...."],                              # burst rifle
-    ["...........", "WWKMMMMMMMM", "WW.K.WWWKKK", "W..........."],                          # shotgun
-    ["....KGGK......", ".....KK.......", "WWWMMMMMMKKKKK", "WW..K.K.......", "......K......."],  # sniper rifle
-    ["....HH.......", "KKMMMMMKKKKKK", "KKMMMMMKKKKKK", "..W.OOO..K.K.", "....OOO.K...K"],  # machine gun
-    ["....KK....R.", "KOOOOOOOOORR", "KOOOOOOOOORR", "...W..W....."],                      # rocket launcher
+    ["MMMMG", "KK..."],                                  # blaster
+    ["HHHH", "KW.."],                                    # pistol
+    [".HHH..", "KMMMMK", ".WK..."],                      # SMG
+    ["...K.....", "WMMMMMKKK", "W.W.KW..."],             # assault rifle
+    ["..G.....", "MMMMMMKK", "K.WK...."],                # burst rifle
+    ["WKMMMMMMM", "W.K.WWKK."],                          # shotgun
+    ["...KGK.....", "WWMMMMKKKKK", "W..K......."],       # sniper rifle
+    ["..HH......", "KMMMMKKKKK", "KMMMMKKKKK", ".W.OO.K..."],  # machine gun
+    ["...K....R.", "KOOOOOOORR", "...W.W...."],          # rocket launcher
 ]
 GUN_PAINT = {"K": (62, 66, 88), "M": (128, 136, 162), "H": (200, 208, 230), "W": (156, 98, 58),
              "G": (90, 225, 255), "R": (240, 70, 90), "O": (110, 138, 70)}
@@ -3222,7 +3222,6 @@ def pixel_gun(x, y, facing, kind, flash=0):
     key = (kind, dx, dy)
     if key not in hand_gun_cache:
         art = pixel_sprite(HAND_GUNS[kind], GUN_PAINT)
-        art = pygame.transform.scale(art, (art.get_width() * 2, art.get_height() * 2))
         if dx < 0:
             art = pygame.transform.flip(art, True, False)
         elif dy:
@@ -3231,11 +3230,11 @@ def pixel_gun(x, y, facing, kind, flash=0):
     art = hand_gun_cache[key]
     long = max(art.get_size())
     kick = flash + (3 if flash and kind in (5, 6, 8) else 0)  # the big guns kick harder
-    hold = 4 + long // 2 - kick
+    hold = 3 + long // 2 - kick
     screen.blit(art, art.get_rect(center=(x + dx * hold, y + dy * hold)))
     if flash and kind:
         tip = hold + long // 2 + 2
-        pixel_burst(x + dx * tip, y + dy * tip, 4 + flash * (3 if kind in (5, 6, 8) else 2), (255, 190, 80))
+        pixel_burst(x + dx * tip, y + dy * tip, 2 + flash * (2 if kind in (5, 6, 8) else 1), (255, 190, 80))
 
 
 def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
@@ -4439,8 +4438,11 @@ def run_surface(score, dark=None):
         draw_booms(weapon.booms)
         message_line(weapon.status(), HEIGHT - 26)
         if safe % 10 < 5:  # blink after being hurt
+            if facing[1] < 0:  # aiming away from you: the gun goes behind the body
+                pixel_gun(x, y + 4, facing, ship["hand"], weapon.flash)
             draw_explorer(x, y, facing)
-            pixel_gun(x, y + 4, facing, ship["hand"], weapon.flash)
+            if facing[1] >= 0:
+                pixel_gun(x, y + 4, facing, ship["hand"], weapon.flash)
         draw_status(hearts, True)
         draw_powers(powers, x, y)
         goal = "Artifact found! Walk to your ship" if opened_chest else (
