@@ -358,7 +358,7 @@ MODES = ["Auto", "Touch", "Keyboard"]
 SETTINGS_FILE = os.path.join(GAME_FOLDER, "royal_settings.json")
 settings = {"controls": "Auto", "music": True, "sound": True, "pad_type": "Auto", "binds": {},
             "music_source": "Game", "music_folder": "", "display": "Full screen", "resolution": "Auto",
-            "music_volume": 100, "sound_volume": 100}
+            "music_volume": 100, "sound_volume": 100, "shake": True}
 try:
     with open(SETTINGS_FILE) as file:
         settings.update(json.load(file))
@@ -505,6 +505,9 @@ def fill_edges():
     window.fill((105, 105, 125), special_flags=pygame.BLEND_RGB_MULT)
 
 
+hit_shake = [0]  # frames of shaking left after a hit
+
+
 def show():
     """Scale the game, and the buttons if needed, to fit the real window."""
     global window, canvas, view
@@ -530,11 +533,16 @@ def show():
     window.fill((0, 0, 0))
     if view.width < window.get_width() - 2 or view.height < window.get_height() - 2:
         fill_edges()
+    spot = view
+    if hit_shake[0]:  # the whole picture jolts, then settles
+        hit_shake[0] -= 1
+        reach = max(1, hit_shake[0] * view.width // 600)
+        spot = view.move(random.randint(-reach, reach), random.randint(-reach, reach))
     if view.size == canvas.get_size():
-        window.blit(canvas, view)
+        window.blit(canvas, spot)
     else:  # sharp pixels when growing, smooth when shrinking
         stretch = pygame.transform.scale if view.width > canvas.get_width() else pygame.transform.smoothscale
-        window.blit(stretch(canvas, view.size), view)
+        window.blit(stretch(canvas, view.size), spot)
     real_flip()
 
 
@@ -874,16 +882,16 @@ def settings_menu():
     choice = 0  # highlighted line, for controllers
     leaving = False  # "Back to desktop" asks twice
     while True:
-        for event in menu_events(11):
+        for event in menu_events(12):
             if event.type == pygame.QUIT:
                 return False
             if event.type == MENU_MOVE:
-                choice = (choice + event.step) % 11
+                choice = (choice + event.step) % 12
                 leaving = False
                 continue
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # click or tap a line
                 spot = to_game(*event.pos)
-                row = next((i for i in range(11) if pygame.Rect(48, 57 + i * 42, WIDTH - 96, 42).collidepoint(spot)), None)
+                row = next((i for i in range(12) if pygame.Rect(48, 57 + i * 39, WIDTH - 96, 39).collidepoint(spot)), None)
                 if row is None:
                     continue
                 choice = row
@@ -892,7 +900,7 @@ def settings_menu():
                 continue
             if event.key == MENU_PICK:
                 event = pygame.event.Event(pygame.KEYDOWN, 
-                                           key=pygame.K_q if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
+                                           key=pygame.K_q if choice == 11 else pygame.K_v if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
             if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK, pygame.K_RETURN):
                 screen.blit(frozen, (0, 0))
                 fingers.clear()
@@ -904,7 +912,10 @@ def settings_menu():
                 leaving = True
                 continue
             leaving = False
-            if event.key == pygame.K_1:
+            if event.key == pygame.K_v:
+                settings["shake"] = not settings["shake"]
+                hit_shake[0] = 16 if settings["shake"] else 0  # a taste of it when switched on
+            elif event.key == pygame.K_1:
                 settings["controls"] = MODES[(MODES.index(settings["controls"]) + 1) % len(MODES)]
                 fingers.clear()
                 open_window()
@@ -962,6 +973,7 @@ def settings_menu():
                                        else "Auto ({}x{})".format(*pygame.display.get_surface().get_size())),
                  "9 - Back to title",
                  "0 - Save and sleep",
+                 f"V - Screen shake: {'On' if settings['shake'] else 'Off'}",
                  "Q - " + ("Press again to quit (unsaved run is lost)" if leaving else "Back to desktop")]
         small = ToonFont(None, 28)
         def write(line, y, color=(255, 255, 255), use=font):
@@ -970,19 +982,19 @@ def settings_menu():
         write("SETTINGS", 30)
         for row, line in enumerate(lines):
             number, words = line.split(" - ", 1)
-            glass_button((48, 57 + row * 42, WIDTH - 96, 42), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, PINK)[row],
+            glass_button((48, 57 + row * 39, WIDTH - 96, 39), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, AQUA, PINK)[row],
                          icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
                          lit=pad_in_use() and row == choice, size=28)
         connected = next(iter(pads.values()))["name"][:30] if pads else "none"
-        write(f"{'Phone' if ON_PHONE else 'Computer'}, screen {'{}x{}'.format(*monitor_size())}", 531, use=small)
-        write(f"Controller: {connected}", 555, use=small)
+        write(f"{'Phone' if ON_PHONE else 'Computer'}, screen {'{}x{}'.format(*monitor_size())}", 537, use=small)
+        write(f"Controller: {connected}", 558, use=small)
         if pads:  # show the layout with this controller's button names
             names = BUTTON_NAMES[kind]
             jobs = ["fire / OK", "jump, wormhole", "triple / special", "slow / dash", "shield / heal",
                     "light beam", "missiles", "clone", "skill tree", "settings"]
             for i, (name, job) in enumerate(zip(names, jobs)):
                 label = small.render(f"{name}: {job}", True, (180, 200, 240))
-                screen.blit(label, (40 + (i % 2) * 290, 570 + (i // 2) * 18))
+                screen.blit(label, (40 + (i % 2) * 290, 573 + (i // 2) * 18))
         else:
             write("Volume: press 2 or 3, then Left/Right", 609, use=small)
         write(f"{button_label('B')} - back to the game" if pad_in_use() else "Esc or OK - back to the game", 678, use=small)
@@ -1137,6 +1149,89 @@ COLORS = [("Gold", (255, 190, 60)), ("Mint", (110, 230, 170)),
 ENGINES = [("Balanced", 3.2, 0.7), ("Zippy", 5.0, 0.65), ("Glider", 1.4, 0.85)]
 BEAM_COLORS = [("Ruby", (255, 40, 90)), ("Cyan", (40, 200, 255)), ("Lime", (90, 240, 70)), ("Violet", (190, 90, 255))]
 # (name, hearts, walking speed, frames between shots, color)
+# ---- Shooting effects: flashes, sparks, smoke, shell casings, impacts and screen kick ----
+# one entry per gun: (flash color, sparks, smoke puffs, casing color, screen kick)
+GUN_EFFECTS = [
+    ((120, 220, 255), 6, 0, None, 0),                 # laser
+    ((255, 210, 110), 4, 2, (230, 180, 70), 1),       # pistol
+    ((255, 230, 150), 3, 1, (230, 180, 70), 0),       # SMG
+    ((255, 180, 80), 6, 2, (230, 180, 70), 2),        # assault rifle
+    ((150, 230, 255), 6, 1, (210, 210, 230), 1),      # burst rifle
+    ((255, 150, 60), 18, 7, (220, 60, 60), 7),        # shotgun
+    ((255, 255, 220), 12, 5, (230, 180, 70), 6),      # sniper rifle
+    ((255, 190, 70), 5, 2, (230, 180, 70), 2),        # machine gun
+    ((255, 120, 50), 16, 12, None, 8),                # rocket launcher
+]
+particles = []  # [x, y, x speed, y speed, life, color, size, gravity]
+impacts = []    # [x, y, frames left], in the same positions as the bullets
+kick = [0]      # how hard the picture is shaking
+
+
+def spray(x, y, angle, spread, count, speed, life, color, size, gravity=0.0):
+    for _ in range(count):
+        way = angle + random.uniform(-spread, spread)
+        pace = random.uniform(0.4, 1.0) * speed
+        particles.append([x, y, math.cos(way) * pace, math.sin(way) * pace, random.randint(life // 2, life),
+                          color, size, gravity])
+    del particles[:-300]
+
+
+def muzzle(kind, x, y, dx, dy, big=1.0):
+    """Everything that leaves the gun at the moment it fires, aimed along (dx, dy)."""
+    color, sparks, smoke, casing, shake = GUN_EFFECTS[kind]
+    angle = math.atan2(dy, dx)
+    spray(x, y, angle, 0.6 if kind == 5 else 0.3, sparks, 9 * big, 10, color, 3)
+    spray(x, y, angle, 0.9, smoke, 2.5 * big, 30, (150, 146, 170), 6, -0.05)
+    if casing:  # thrown out sideways and back, then it falls
+        side = -1 if dx >= 0 else 1
+        spray(x - dx * 14, y - dy * 14, math.atan2(-3, side * 2), 0.3, 1, 6 * big, 34, casing,
+              6 if kind in (5, 6) else 3, 0.45)
+    if kind == 8:  # the rocket's back blast
+        spray(x - dx * 40, y - dy * 40, angle + math.pi, 0.5, 14, 8, 22, (255, 160, 60), 6)
+    if kind == 6:  # a ring of pressure around the muzzle
+        for i in range(16):
+            spray(x, y, i * math.tau / 16, 0.0, 1, 7, 10, (220, 235, 255), 3)
+    kick[0] = max(kick[0], shake)
+
+
+def smoke_trail(x, y):
+    spray(x, y, math.pi / 2, 0.8, 2, 2, 22, (170, 160, 180), 6, -0.03)
+    spray(x, y, math.pi / 2, 0.4, 1, 3, 8, (255, 170, 60), 3)
+
+
+def draw_effects():
+    """Move and draw the loose particles. Call once a frame."""
+    for p in particles[:]:
+        p[0] += p[2]
+        p[1] += p[3]
+        p[3] += p[7]
+        p[4] -= 1
+        if p[4] <= 0:
+            particles.remove(p)
+        else:
+            plain["rect"](screen, p[5], (int(p[0]) - p[6] // 2, int(p[1]) - p[6] // 2, p[6], p[6]))
+
+
+def draw_impact(x, y, left, size=1.0):
+    """The burst where a bullet lands: a white pop, then sparks flying outward."""
+    reach = (9 - left) * 3 * size
+    for i in range(6):
+        angle = i * math.tau / 6 + 0.4
+        spot = (int(x + math.cos(angle) * reach), int(y + math.sin(angle) * reach))
+        plain["rect"](screen, (255, 230, 140), (spot[0] - 2, spot[1] - 2, 5, 5))
+    if left > 6:
+        pixel_burst(x, y, 10 * size, (255, 200, 90))
+
+
+def shake_screen():
+    """Jolt the picture after a heavy shot, settling quickly."""
+    if kick[0] > 0 and settings["shake"]:
+        screen.scroll(random.randint(-kick[0], kick[0]), random.randint(-kick[0], kick[0]))
+        kick[0] -= 1
+    else:
+        kick[0] = 0
+
+
 # ---- Guns: each fires the way that kind of gun does ----
 def gun_type(name, delay, mag, reload, speed=16, reach=60, damage=1.0, spread=0.01, pellets=1,
              auto=False, burst=1, pierce=False, blast=0, sound="laser"):
@@ -1154,7 +1249,7 @@ GUNS = [
     gun_type("Shotgun", 42, 6, 26, speed=14, reach=26, damage=0.6, spread=0.2, pellets=8, sound="shotgun"),
     gun_type("Sniper rifle", 55, 5, 150, speed=34, reach=30, damage=5, spread=0, pierce=True, sound="sniper"),
     gun_type("Machine gun", 14, 100, 260, speed=18, reach=48, damage=0.4, spread=0.06, auto=True, sound="mg"),
-    gun_type("Rocket launcher", 30, 1, 110, speed=3, reach=90, damage=6, spread=0, blast=85, sound="missile"),
+    gun_type("Rocket launcher", 30, 1, 110, speed=3, reach=90, damage=6, spread=0, blast=85, sound="rocket"),
 ]
 # (name, magazine size, reload time, spread, time between shots): each a multiplier
 GUN_MODS = [("Standard", 1, 1, 1, 1), ("Extended magazine", 1.5, 1.3, 1, 1),
@@ -1180,6 +1275,9 @@ class Firearm:
     def refill(self):
         self.build = None
         self.booms.clear()
+        particles.clear()
+        impacts.clear()
+        kick[0] = 0
         self.fit()
 
     def reload_time(self):
@@ -1216,6 +1314,10 @@ class Firearm:
                     self.ammo = self.size
             if pressed and gun["name"] == "Shotgun" and self.ammo:
                 self.loading = 0  # stop loading and shoot
+        if self.wait == 20 and gun["name"] == "Shotgun":
+            sfx("pump")
+        if self.wait == 30 and gun["name"] == "Sniper rifle":
+            sfx("bolt")
         shots = []
         if self.queued and not self.wait:  # the rest of a burst
             self.queued -= 1
@@ -1263,11 +1365,16 @@ def bullet(x, y, angle, speed, gun):
 def explode_round(round_, booms):
     """A rocket goes off: from now on it is a blast that reaches everything near it."""
     booms.append([round_["x"], round_["y"], 14])
-    sfx("boom")
+    sfx("blast")
+    kick[0] = 9
 
 
 def fly(shots, booms):
     """Move every bullet one frame. Rockets speed up, and go off at the end of their flight."""
+    for hit in impacts[:]:
+        hit[2] -= 1
+        if hit[2] <= 0:
+            impacts.remove(hit)
     for boom in booms[:]:
         boom[2] -= 1
         if boom[2] <= 0:
@@ -1307,6 +1414,7 @@ def shot_down(shots, booms, targets, where, radius):
                          and math.hypot(where(t)[0] - b["x"], where(t)[1] - b["y"]) < b["blast"]]
                 break
             down.append(target)
+            impacts.append([*where(target), 9])
             if not b["pierce"]:
                 shots.remove(b)
                 break
@@ -1320,6 +1428,8 @@ def shot_boss(shots, booms, test):
         if test(b):
             damage += b["damage"]
             shots.remove(b)
+            impacts.append([b["x"], b["y"], 9])
+            sfx("hit")
             if b["blast"]:
                 explode_round(b, booms)
     return damage
@@ -1821,6 +1931,30 @@ def load_ready_audio():
         return False
 
 
+def gun_noise(length, volume, sharp=1.0, thump=0.0, weight=0.0, echo=0.0, seed=1):
+    """A gunshot: a sharp crack of noise, a low thump under it and, for big guns, an echo.
+    sharp near 1 is bright and snappy, near 0 is muffled. thump is the pitch of the low punch."""
+    rate, _, channels = pygame.mixer.get_init()
+    pick = random.Random(seed)
+    total, smooth, raw = int(rate * length), 0.0, []
+    for i in range(total):
+        t = i / total
+        smooth += (pick.uniform(-1, 1) - smooth) * (sharp * (1 - 0.75 * t))
+        wave = smooth * math.exp(-6 * t)
+        if thump:
+            wave += weight * math.sin(math.tau * thump * (1 - 0.4 * t) * i / rate) * math.exp(-5 * t)
+        raw.append(wave)
+    if echo:
+        back = int(rate * echo)
+        for i in range(back, total):
+            raw[i] += raw[i - back] * 0.35
+    samples = array.array("h")
+    for i, wave in enumerate(raw):
+        fade = min(1.0, (total - i) / 200)
+        samples.extend([int(max(-1.0, min(1.0, wave * fade)) * volume)] * channels)
+    return pygame.mixer.Sound(buffer=samples.tobytes())
+
+
 def make_audio():
     try:
         pygame.mixer.quit()
@@ -1836,12 +1970,17 @@ def make_audio():
         SOUNDS["hurt"] = synth([200], 0.35, 5000, "square", -0.6)
         SOUNDS["missile"] = synth([180], 0.4, 3500, "square", 1.5)
         SOUNDS["power"] = synth([523, 659, 784], 0.08, 4000)
-        SOUNDS["pistol"] = synth([1], 0.08, 3600, "noise")
-        SOUNDS["smg"] = synth([1], 0.05, 2600, "noise")
-        SOUNDS["rifle"] = synth([1], 0.09, 3400, "noise")
-        SOUNDS["mg"] = synth([1], 0.06, 3000, "noise")
-        SOUNDS["shotgun"] = synth([1], 0.28, 5200, "noise")
-        SOUNDS["sniper"] = synth([1], 0.4, 5600, "noise")
+        SOUNDS["pistol"] = gun_noise(0.22, 9000, 0.75, 150, 0.6, seed=2)
+        SOUNDS["smg"] = gun_noise(0.10, 6500, 0.9, 190, 0.35, seed=3)
+        SOUNDS["rifle"] = gun_noise(0.24, 9000, 0.65, 100, 0.8, seed=4)
+        SOUNDS["mg"] = gun_noise(0.16, 8500, 0.45, 75, 0.9, seed=5)
+        SOUNDS["shotgun"] = gun_noise(0.55, 13000, 0.4, 58, 1.0, 0.09, seed=6)
+        SOUNDS["sniper"] = gun_noise(0.9, 13000, 0.85, 70, 0.8, 0.17, seed=7)
+        SOUNDS["rocket"] = synth([90, 130, 190], 0.16, 5000, "noise")
+        SOUNDS["blast"] = gun_noise(0.8, 14000, 0.16, 45, 1.0, 0.11, seed=8)
+        SOUNDS["pump"] = synth([260, 0, 190], 0.045, 3500, "square")
+        SOUNDS["bolt"] = synth([900, 0, 0, 600], 0.035, 2600, "square")
+        SOUNDS["hit"] = gun_noise(0.07, 4000, 0.6, seed=9)
         SOUNDS["reload"] = synth([180, 0, 320], 0.05, 3000, "square")
         SOUNDS["empty"] = synth([1400], 0.03, 2000, "square")
     except pygame.error:
@@ -1851,6 +1990,13 @@ def make_audio():
 def sfx(name):
     if name in SOUNDS:
         SOUNDS[name].play()
+
+
+def got_hit():
+    """The player was hurt: the warning sound, and a jolt if screen shake is on."""
+    sfx("hurt")
+    if settings["shake"]:
+        hit_shake[0] = 16
 
 
 def play_music(name):
@@ -2225,18 +2371,27 @@ def draw_cockpit():
                         (HEIGHT - 110) * (1 - gone) + sy * gone), k
             head, k = seen(b["x"], b["y"])
             if b["blast"]:
+                smoke_trail(head[0], head[1])
                 draw_rocket(head[0], head[1], b["vx"], b["vy"], max(0.4, k * 1.4))
             else:
                 tail = seen(b["x"] - b["vx"] * 1.6, b["y"] - b["vy"] * 1.6)[0]
+                long = 4 if ship["gun"] == 6 else 1  # the sniper leaves a long streak
+                if long > 1:
+                    far_tail = seen(b["x"] - b["vx"] * 4, b["y"] - b["vy"] * 4)[0]
+                    pygame.draw.line(screen, (220, 235, 255), far_tail, head, 3)
                 pygame.draw.line(screen, color, tail, head, max(3, int(9 * k)))
                 pixel_shot(head[0], head[1], color, max(4, int(12 * k)))
         for x, y, left in arsenal.booms:
             sx, sy, k = project(x, y, player_x)
             pixel_burst(sx, sy, max(8, (20 + (14 - left) * 5) * k * 1.3), (255, 140, 50))
+        for x, y, left in impacts:
+            sx, sy, k = project(x, y, player_x)
+            draw_impact(sx, sy, left, max(0.5, k * 1.6))
         if arsenal.flash:
             for gun_x in (80, WIDTH - 80):
-                pixel_burst(gun_x, HEIGHT - 116, 8 + arsenal.flash * 3, (255, 190, 80))
-        message_line(arsenal.status(), HEIGHT - 196)
+                if arsenal.flash == 4 and not extra["open"]:
+                    muzzle(ship["gun"], gun_x, HEIGHT - 116, 0.35 if gun_x < WIDTH // 2 else -0.35, -1, 1.5)
+                pixel_burst(gun_x, HEIGHT - 116, 8 + arsenal.flash * 3, GUN_EFFECTS[ship["gun"]][0])
     if active["N Clone"]:
         clone_x = WIDTH - player_x
         sx, sy, k = project(clone_x, HEIGHT - 170, player_x)
@@ -2250,6 +2405,13 @@ def draw_cockpit():
     for x, y, vx, vy in missiles:
         sx, sy, k = project(x, y, player_x)
         draw_rocket(sx, sy, vx, vy, max(0.35, k * 1.3))
+    if not ship["gun"] and not game_over and any(t == BEAM_TIME - 1 for _, t in shots):
+        for gun_x in (80, WIDTH - 80):
+            muzzle(0, gun_x, HEIGHT - 116, 0.35 if gun_x < WIDTH // 2 else -0.35, -1, 1.5)
+    draw_effects()
+    shake_screen()  # before the frame, so only the view outside jolts
+    if ship["gun"] and not game_over:
+        message_line(arsenal.status(), HEIGHT - 196)
     if active["C Shield"]:
         draw_cockpit_aura()  # before the frame, so the glass and dashboard sit in front of it
     draw_cockpit_frame()
@@ -3401,7 +3563,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         if feet > HEIGHT + 40:
             hearts, safe = hearts - 1, 75
             x, feet, fall = safe_x, floor, 0.0
-            sfx("hurt")
+            got_hit()
 
         safe = max(0, safe - 1)
         bullets += weapon.step(pulled, keys[pygame.K_SPACE], x + facing * 24, feet - 18,
@@ -3416,7 +3578,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                 c[4] *= -1
             if safe == 0 and not powers["freeze"] and math.hypot(c[0] - x, (c[1] - 11) - (feet - 18)) < 26:
                 hearts, safe = hearts - 1, 75
-                sfx("hurt")
+                got_hit()
 
         hearts, safe = tick_powers(powers, hearts, safe, (x, feet - 18), crawlers, spot)
         t += 1
@@ -3441,14 +3603,14 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                     orbs.append([start[0], start[1], (x - start[0]) / dist * 4.5, (feet - 18 - start[1]) / dist * 4.5])
                 if safe == 0 and abs(x - boss["x"]) < 52 and abs(feet - boss["feet"]) < 55:
                     hearts, safe = hearts - 1, 75
-                    sfx("hurt")
+                    got_hit()
             for orb in orbs[:]:
                 orb[0] += orb[2]
                 orb[1] += orb[3]
                 if safe == 0 and math.hypot(orb[0] - x, orb[1] - (feet - 18)) < 20:
                     orbs.remove(orb)
                     hearts, safe = hearts - 1, 75
-                    sfx("hurt")
+                    got_hit()
                 elif not (arena < orb[0] < CAVE_LENGTH and 0 < orb[1] < HEIGHT):
                     orbs.remove(orb)
             if boss["health"] <= 0:
@@ -3488,6 +3650,15 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         for shot in bullets:
             pixel_shot(shot["x"] - cam, shot["y"], (90, 225, 255), 7)
         draw_booms(weapon.booms, cam)
+        for hx, hy, left in impacts:
+            draw_impact(hx - cam, hy, left)
+        if weapon.flash == 4:
+            muzzle(ship["hand"], int(x - cam) + facing * 34, feet - 14, facing, 0)
+        for shot in bullets:
+            if shot["blast"]:
+                smoke_trail(shot["x"] - cam, shot["y"])
+        draw_effects()
+        shake_screen()
         message_line(weapon.status(), HEIGHT - 58)
         if safe % 10 < 5:
             sx = int(x - cam)
@@ -3525,7 +3696,7 @@ def explode(x, y):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return False
-        shake = max(0, 30 - t) // 3
+        shake = max(0, 30 - t) // 3 if settings["shake"] else 0
         screen.fill((0, 0, 0))
         screen.blit(backdrop, (random.randint(-shake, shake), random.randint(-shake, shake)))
         screen.text_boxes.extend(lettering)
@@ -3614,7 +3785,7 @@ def run_survival(name, level):
             if safe == 0 and hunter.distance_to(pos) < 30:
                 hunters.remove(hunter)
                 hearts, safe = hearts - 1, 75
-                sfx("hurt")
+                got_hit()
         if hearts <= 0:  # three hits in the void ends the whole run
             pygame.draw.circle(screen, (10, 8, 28), pos, 36)  # the ship is gone
             return -1 if explode(int(pos.x), int(pos.y)) else None
@@ -3731,7 +3902,7 @@ def run_fleet(level):
             if safe == 0 and abs(shot[0] - x) < 24 and abs(shot[1] - (HEIGHT - 40)) < 24:
                 theirs.remove(shot)
                 hearts, safe = hearts - 1, 75
-                sfx("hurt")
+                got_hit()
         if not aliens:
             sfx("power")
             return 1
@@ -3904,7 +4075,7 @@ def run_divers(level):
                 if stung:
                     theirs.remove(stung)
                 hearts, safe = hearts - 1, 75
-                sfx("hurt")
+                got_hit()
         if not wasps:
             sfx("power")
             return 1
@@ -4047,7 +4218,7 @@ def run_infection(level):
                 if bump:
                     pods.remove(bump)
                 hearts, safe = hearts - 1, 75
-                sfx("hurt")
+                got_hit()
         if health <= 0:
             if not explode(int(boss_at.x), int(boss_at.y)):
                 return None
@@ -4496,7 +4667,7 @@ def run_surface(score, dark=None):
             c[1] += (y - c[1]) / dist * (1.4 if dark else 0.8)
             if dist < 26 and safe == 0:
                 hearts, safe = hearts - 1, 75
-                sfx("hurt")
+                got_hit()
         hearts, safe = tick_powers(powers, hearts, safe, (x, y), crawlers, spot)
         if not crawlers and not opened_chest and chest.inflate(40, 40).collidepoint(x, y):
             opened_chest, prize = True, 2 if 18 in extra["skills"] else 1
@@ -4527,6 +4698,15 @@ def run_surface(score, dark=None):
         for shot in bullets:
             pixel_shot(shot["x"], shot["y"], (90, 225, 255), 7)
         draw_booms(weapon.booms)
+        for x, y, left in impacts:
+            draw_impact(x, y, left)
+        if weapon.flash == 4:
+            muzzle(ship["hand"], x + facing[0] * 34, y + 4 + facing[1] * 34, facing[0], facing[1])
+        for shot in bullets:
+            if shot["blast"]:
+                smoke_trail(shot["x"], shot["y"])
+        draw_effects()
+        shake_screen()
         message_line(weapon.status(), HEIGHT - 26)
         if safe % 10 < 5:  # blink after being hurt
             if facing[1] < 0:  # aiming away from you: the gun goes behind the body
@@ -5722,6 +5902,12 @@ while running:
                 for b in slugs:
                     pixel_shot(b["x"], b["y"], BEAM_COLORS[ship["beam"]][1], 6 if GUNS[ship["gun"]]["pellets"] > 1 else 9)
                 draw_booms(arsenal.booms)
+                for x, y, left in impacts:
+                    draw_impact(x, y, left)
+                if arsenal.flash == 4:
+                    muzzle(ship["gun"], player_x, HEIGHT - 75, 0, -1)
+                draw_effects()
+                shake_screen()
                 if ship["gun"]:
                     message_line(arsenal.status(), HEIGHT - 110)
                 draw_ship(int(player_x), HEIGHT - 35)
