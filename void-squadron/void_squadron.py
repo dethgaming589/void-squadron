@@ -2602,11 +2602,21 @@ def draw_yoke(art, trim):
     for x in (-62, -42, 42, 62):  # thumb buttons
         spot = at(x, -14)
         button(art, spot.x, spot.y, 9, (255, 160, 70) if abs(x) > 50 else GLOW)
-    centre = small(hub)
-    for radius, color in ((12, INK), (11, (92, 100, 140)), (10, trim), (8, INK), (7, (16, 46, 74))):
-        plain["circle"](art, color, centre, radius)
-    for line_of_text, drop in (("MY", -8), ("COCK", 8)):  # the lettering on the wheel
-        late_labels.append((line_of_text, 19, (220, 250, 255), (hub.x, hub.y + drop)))
+    # the ship's power core: a violet crystal held in a six-sided mount that leans with the wheel
+    def ring(reach, turn=0):
+        return [at(math.cos(math.tau * i / 6 + turn) * reach, math.sin(math.tau * i / 6 + turn) * reach)
+                for i in range(6)]
+    for reach, color in ((37, trim), (29, (38, 32, 70))):
+        panel(art, [(point.x, point.y) for point in ring(reach)], color)
+    for point in ring(33):  # bolts holding the mount
+        plain["circle"](art, (255, 214, 110), small((point.x, point.y)), 1)
+    pulse = pygame.time.get_ticks() // 260 % 4  # the crystal breathes
+    glow = [(150, 92, 232), (172, 112, 246), (196, 138, 255), (172, 112, 246)][pulse]
+    top, right, bottom, left = at(0, -25), at(15, 0), at(0, 25), at(-15, 0)
+    panel(art, [(top.x, top.y), (right.x, right.y), (bottom.x, bottom.y), (left.x, left.y)], glow)
+    for first, second in ((top, at(0, 0)), (left, at(0, 0)), (at(0, 0), right), (at(0, 0), bottom)):  # facets
+        line(art, (228, 196, 255), first, second, 3)
+    line(art, (255, 250, 255), at(-7, -7), at(-2, -15), 4)
 
     color = PILOTS[ship["pilot"]][4]
     for side in (-1, 1):
