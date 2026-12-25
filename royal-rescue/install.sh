@@ -42,4 +42,14 @@ StartupWMClass=$name
 Terminal=false
 ENTRY
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" || true
+# a short command for the terminal: voidsquadron or royalrescue
+short="$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$folder/$name" > "$HOME/.local/bin/$short"
+chmod +x "$HOME/.local/bin/$short"
 echo "Installed. Look for \"$title\" in your app launcher."
+echo "Or type this in a terminal: $short"
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "If \"$short\" is not found, run it as ~/.local/bin/$short" ;;
+esac

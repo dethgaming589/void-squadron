@@ -75,6 +75,26 @@ test -d ~/royal-rescue/.git && git -C ~/royal-rescue pull || git clone https://g
 
 The first build needs an internet connection and takes a few minutes.
 
+## Run from the terminal
+
+After installing, type the game's command:
+
+**Void Squadron**
+
+```bash
+voidsquadron
+```
+
+**Royal Rescue**
+
+```bash
+royalrescue
+```
+
+If your terminal says the command is not found, use the full path, for example `~/.local/bin/voidsquadron`. In fish, `fish_add_path ~/.local/bin` fixes it for good.
+
+If you installed before this command existed, run the install command again.
+
 ## Play from source
 
 ```
@@ -122,6 +142,7 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 ```bash
 rm -rf ~/.local/share/VoidSquadron
 rm -f ~/.local/share/applications/VoidSquadron.desktop
+rm -f ~/.local/bin/voidsquadron
 ```
 
 **Royal Rescue**
@@ -129,6 +150,7 @@ rm -f ~/.local/share/applications/VoidSquadron.desktop
 ```bash
 rm -rf ~/.local/share/RoyalRescue
 rm -f ~/.local/share/applications/RoyalRescue.desktop
+rm -f ~/.local/bin/royalrescue
 ```
 
 These commands remove a game installed with `install.sh`. Log out and back in if it still shows in your app launcher. You can also delete the files you downloaded or cloned.
