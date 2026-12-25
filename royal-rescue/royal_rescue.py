@@ -560,7 +560,7 @@ PLAY_MAP = dict(ARROWS, A=[pygame.K_SPACE, pygame.K_RETURN], B=[pygame.K_UP, pyg
                 Y=[pygame.K_x, pygame.K_h], LB=[pygame.K_c], RB=[pygame.K_v], LT=[pygame.K_b], RT=[pygame.K_n],
                 Back=[pygame.K_t], Start=[pygame.K_ESCAPE])
 HANGAR_MAP = dict(ARROWS, X=[pygame.K_1], Y=[pygame.K_2], B=[pygame.K_3], LB=[pygame.K_4], RB=[pygame.K_5],
-                  RT=[pygame.K_6], LT=[pygame.K_7], Back=[pygame.K_8],
+                  RT=[pygame.K_6], LT=[pygame.K_7], Back=[pygame.K_8], UP=[pygame.K_9],
                   A=[pygame.K_RETURN], Start=[pygame.K_ESCAPE])
 # side-scroll mode only: Cross / A jumps and Circle / B shoots
 SIDE_MAP = dict(PLAY_MAP, A=[JUMP, pygame.K_RETURN], B=[pygame.K_SPACE])
@@ -713,7 +713,7 @@ def setup_buttons():
 
 PAD_FOR = {"Z": "X", "X": "Y", "C": "LB", "V": "RB", "B": "LT", "N": "RT", "T": "Back",
            "UP": "B", "SPACE": "A", "ENTER": "A", "R": "B", "H": "Y", "ESC": "Start", "TAB": "RB"}
-HANGAR_FOR = {"1": "X", "2": "Y", "3": "B", "4": "LB", "5": "RB", "6": "RT", "7": "LT", "8": "Back", "ENTER": "A", "ESC": "Start"}
+HANGAR_FOR = {"1": "X", "2": "Y", "3": "B", "4": "LB", "5": "RB", "6": "RT", "7": "LT", "8": "Back", "9": "UP", "ENTER": "A", "ESC": "Start"}
 using_pad = False  # True while a controller is what you last used
 
 
@@ -1163,13 +1163,14 @@ GUN_MODS = [("Standard", 1, 1, 1, 1), ("Extended magazine", 1.5, 1.3, 1, 1),
 
 class Firearm:
     """One gun in use: its ammunition, rhythm, reloading and recoil."""
-    def __init__(self):
+    def __init__(self, slot="gun"):
+        self.slot = slot  # "gun" is the ship's weapon, "hand" the character's
         self.build = None
         self.booms = []  # rocket explosions still on screen: [x, y, frames left]
 
     def fit(self):
         """Pick up whatever is chosen in the hangar, with a full magazine if it changed."""
-        build = (ship["gun"], ship["mod"])
+        build = (ship[self.slot], ship["mod"])
         if build != self.build:
             self.build = build
             self.gun, self.mod = GUNS[build[0]], GUN_MODS[build[1]]
@@ -1193,7 +1194,7 @@ class Firearm:
     def status(self):
         self.fit()
         if not self.size:
-            return self.gun["name"]
+            return "Blaster" if self.gun["name"] == "Laser" else self.gun["name"]
         return f"{self.gun['name']}  {self.ammo}/{self.size}" + ("  reloading" if self.loading else "")
 
     def step(self, pressed, held, x, y, angle, pace=1.0):
@@ -1335,7 +1336,7 @@ PILOTS = [
     ("Pip the Scout", 2, 6, 10, (120, 230, 120)),
     ("Bolt the Robot", 4, 4, 18, (100, 200, 255)),
 ]
-ship = {"hull": 0, "color": 0, "engine": 0, "pilot": 0, "gun": 0, "mod": 0, "beam": 0}
+ship = {"hull": 0, "color": 0, "engine": 0, "pilot": 0, "gun": 0, "mod": 0, "beam": 0, "hand": 0}
 
 
 # pixel ships to match the characters, one per hull, nose up
@@ -1439,7 +1440,8 @@ def load_save():
                 data = json.load(file)
             int(data["score"]), int(data["next_boss"]), set(data["extra"]["skills"])
             for part, options in (("hull", HULLS), ("color", COLORS), ("engine", ENGINES), ("pilot", PILOTS),
-                                  ("gun", GUNS), ("mod", GUN_MODS), ("beam", BEAM_COLORS)):
+                                  ("gun", GUNS), ("mod", GUN_MODS), ("beam", BEAM_COLORS),
+                                  ("hand", GUNS)):
                 data["ship"][part] = data["ship"].get(part, 0) % len(options)  # older saves have no guns
         except (OSError, ValueError, KeyError, TypeError):
             data = None
@@ -1634,21 +1636,21 @@ def draw_hangar():
         f"{key_name('2', True)} - Color: {COLORS[ship['color']][0]}",
         f"{key_name('3', True)} - Engine: {ENGINES[ship['engine']][0]}",
         f"{key_name('4', True)} - Character: {PILOTS[ship['pilot']][0]}",
-        f"{key_name('6', True)} - Gun: {GUNS[ship['gun']]['name']}",
+        f"{key_name('9', True)} - Hand gun: {GUNS[ship['hand']]['name'] if ship['hand'] else 'Blaster'}",
+        f"{key_name('6', True)} - Ship gun: {GUNS[ship['gun']]['name']}",
         f"{key_name('7', True)} - Mod: {GUN_MODS[ship['mod']][0]}",
         f"{key_name('8', True)} - Beam: {BEAM_COLORS[ship['beam']][0]}",
-        "Hearts {}  Speed {}  Reload {}".format(*PILOTS[ship['pilot']][1:4]),
-        f"Special: {SPECIALS[ship['pilot']]}",
+        "Hearts {}   Speed {}   Special: {}".format(*PILOTS[ship['pilot']][1:3], SPECIALS[ship['pilot']]),
         f"Press {key_name('ENTER', True)} to launch",
         f"{key_name('ESC')}: settings" if pad_in_use() else "Esc or SET: settings",
     ]
-    badges = {1: ("1", AQUA), 2: ("2", PINK), 3: ("3", SUN), 4: ("4", PLUM), 5: ("6", AQUA), 6: ("7", PINK),
-              7: ("8", SUN), 10: ("ENTER", MINT), 11: ("ESC", PLUM)}
+    badges = {1: ("1", AQUA), 2: ("2", PINK), 3: ("3", SUN), 4: ("4", PLUM), 5: ("9", MINT), 6: ("6", AQUA),
+              7: ("7", PINK), 8: ("8", SUN), 10: ("ENTER", MINT), 11: ("ESC", PLUM)}
     for row, text in enumerate(lines):
         y = 62 + row * 39
         if row in badges:
             key, tint = badges[row]
-            if 1 <= row <= 7:
+            if 1 <= row <= 8:
                 text = text.split(" - ", 1)[1]
             elif row == 10:
                 text = "Launch"
@@ -1656,10 +1658,11 @@ def draw_hangar():
                 text = "Settings"
             glass_button((70, y - 18, WIDTH - 140, 36), text, tint, icon=button_icon(key, True), lit=row == 10, size=28)
         else:
-            label = (title_font if row == 0 else font).render(text, True, MINT if row == 0 else (255, 255, 255))
+            label = (title_font if row == 0 else ToonFont(None, 26) if row == 9 else font).render(text, True, MINT if row == 0 else (255, 255, 255))
             screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
     draw_ship(WIDTH // 2 - 80, 540)
     draw_explorer(WIDTH // 2 + 80, 540, (0, 1))
+    pixel_gun(WIDTH // 2 + 80, 546, (1, 0), ship["hand"])
     saved = load_save()
     if saved:
         glass_button((70, 600, WIDTH - 140, 46), f"Continue: level {level_of(saved['score'])}", SUN,
@@ -3197,13 +3200,43 @@ def pixel_shot(x, y, color, size=10):
     plain["rect"](screen, (255, 255, 255), (x - size // 4, y - size // 4, size // 2, size // 2))
 
 
-def pixel_gun(x, y, facing):
-    """The blaster, pointing the way you face."""
+# Each gun seen from the side, pointing right. K dark metal, M metal, H highlight, W wood, G glow, R red, O olive
+HAND_GUNS = [
+    ["..HHH...", "MMMMMGG.", ".KK....."],                                                  # blaster
+    ["HHHHHH", "KKKKKK", "KW....", "WW...."],                                              # pistol
+    ["..HHHHH..", "KKMMMMMKK", "..W.KK...", "....KK..."],                                  # SMG
+    ["....KK......", "WWMMMMMMMKKK", "WW.W.KK.WW..", ".....KK.....", "......K....."],      # assault rifle
+    ["...GG.....", "MMMMMMMMKK", "KK.WKKK...", "K...KK...."],                              # burst rifle
+    ["...........", "WWKMMMMMMMM", "WW.K.WWWKKK", "W..........."],                          # shotgun
+    ["....KGGK......", ".....KK.......", "WWWMMMMMMKKKKK", "WW..K.K.......", "......K......."],  # sniper rifle
+    ["....HH.......", "KKMMMMMKKKKKK", "KKMMMMMKKKKKK", "..W.OOO..K.K.", "....OOO.K...K"],  # machine gun
+    ["....KK....R.", "KOOOOOOOOORR", "KOOOOOOOOORR", "...W..W....."],                      # rocket launcher
+]
+GUN_PAINT = {"K": (62, 66, 88), "M": (128, 136, 162), "H": (200, 208, 230), "W": (156, 98, 58),
+             "G": (90, 225, 255), "R": (240, 70, 90), "O": (110, 138, 70)}
+hand_gun_cache = {}
+
+
+def pixel_gun(x, y, facing, kind, flash=0):
+    """The gun the character holds, pointing the way they face. It kicks back and flashes when fired."""
     dx, dy = facing
-    for i, color in enumerate(((170, 176, 196), (170, 176, 196), (90, 225, 255))):
-        spot = (x + dx * (15 + i * 6), y + dy * (15 + i * 6))
-        plain["rect"](screen, INK, (spot[0] - 5, spot[1] - 5, 10, 10))
-        plain["rect"](screen, color, (spot[0] - 3, spot[1] - 3, 6, 6))
+    key = (kind, dx, dy)
+    if key not in hand_gun_cache:
+        art = pixel_sprite(HAND_GUNS[kind], GUN_PAINT)
+        art = pygame.transform.scale(art, (art.get_width() * 2, art.get_height() * 2))
+        if dx < 0:
+            art = pygame.transform.flip(art, True, False)
+        elif dy:
+            art = pygame.transform.rotate(art, -90 if dy > 0 else 90)
+        hand_gun_cache[key] = art
+    art = hand_gun_cache[key]
+    long = max(art.get_size())
+    kick = flash + (3 if flash and kind in (5, 6, 8) else 0)  # the big guns kick harder
+    hold = 4 + long // 2 - kick
+    screen.blit(art, art.get_rect(center=(x + dx * hold, y + dy * hold)))
+    if flash and kind:
+        tip = hold + long // 2 + 2
+        pixel_burst(x + dx * tip, y + dy * tip, 4 + flash * (3 if kind in (5, 6, 8) else 2), (255, 190, 80))
 
 
 PRINCESS = [  # our own design: a grown-up princess with violet hair and a teal gown
@@ -3320,7 +3353,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
     def spot(c):
         return (c[0], c[1] - 11)
 
-    weapon, bullets = Firearm(), []
+    weapon, bullets = Firearm("hand"), []
     while True:
         play_music("cave")
         pulled = False
@@ -3460,7 +3493,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         if safe % 10 < 5:
             sx = int(x - cam)
             draw_explorer(sx, int(feet - 18), (facing, 0))
-            pixel_gun(sx, feet - 14, (facing, 0))
+            pixel_gun(sx, feet - 14, (facing, 0), ship["hand"], weapon.flash)
         draw_status(hearts, True)
         draw_powers(powers, int(x - cam), int(feet - 18))
         if at_ship:
@@ -4405,7 +4438,7 @@ def run_surface(score, dark=None):
             side_scrolling = False
             fingers.clear()
     safe, prize, opened_chest = 60, 0, False
-    weapon, bullets = Firearm(), []
+    weapon, bullets = Firearm("hand"), []
     rocks = [pygame.Rect(random.choice([60, 180, 360, 480]), row, 60, 45) for row in (180, 300, 430)]
     crawlers = [[random.randint(60, 540), random.randint(90, 380)] for _ in range(11 if dark else 5)]
     chest = pygame.Rect(WIDTH // 2 - 25, 60, 50, 36)
@@ -4498,7 +4531,7 @@ def run_surface(score, dark=None):
         message_line(weapon.status(), HEIGHT - 26)
         if safe % 10 < 5:  # blink after being hurt
             draw_explorer(x, y, facing)
-            pixel_gun(x, y + 4, facing)
+            pixel_gun(x, y + 4, facing, ship["hand"], weapon.flash)
         draw_status(hearts, True)
         draw_powers(powers, x, y)
         goal = "Artifact found! Walk to your ship" if opened_chest else (
@@ -5382,7 +5415,8 @@ while running:
                                                (pygame.K_4, "pilot", PILOTS),
                                                (pygame.K_6, "gun", GUNS),
                                                (pygame.K_7, "mod", GUN_MODS),
-                                               (pygame.K_8, "beam", BEAM_COLORS)):
+                                               (pygame.K_8, "beam", BEAM_COLORS),
+                                               (pygame.K_9, "hand", GUNS)):
                         if event.key == key:
                             ship[part] = (ship[part] + 1) % len(options)
                     if event.key == pygame.K_RETURN:
