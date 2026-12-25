@@ -1,0 +1,80 @@
+name: Build both games
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - {folder: void-squadron, name: VoidSquadron, script: void_squadron.py}
+          - {folder: royal-rescue, name: RoyalRescue, script: royal_rescue.py}
+    defaults:
+      run:
+        working-directory: ${{ matrix.game.folder }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pygame-ce pyinstaller
+      - run: pyinstaller --noconfirm --onefile --windowed --name ${{ matrix.game.name }} ${{ matrix.game.script }}
+      - run: Copy-Item intro_video.dat dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.game.name }}-windows-exe
+          path: ${{ matrix.game.folder }}/dist/
+
+  linux-targz:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - {folder: void-squadron, name: VoidSquadron, script: void_squadron.py}
+          - {folder: royal-rescue, name: RoyalRescue, script: royal_rescue.py}
+    defaults:
+      run:
+        working-directory: ${{ matrix.game.folder }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pygame-ce pyinstaller
+      - run: |
+          pyinstaller --noconfirm --onefile --name ${{ matrix.game.name }} --distpath out/${{ matrix.game.name }} ${{ matrix.game.script }}
+          cp intro_video.dat out/${{ matrix.game.name }}/
+          tar -czf ${{ matrix.game.name }}-linux.tar.gz -C out ${{ matrix.game.name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.game.name }}-linux
+          path: ${{ matrix.game.folder }}/${{ matrix.game.name }}-linux.tar.gz
+
+  android-apk:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - {folder: void-squadron, name: VoidSquadron, script: void_squadron.py}
+          - {folder: royal-rescue, name: RoyalRescue, script: royal_rescue.py}
+    defaults:
+      run:
+        working-directory: ${{ matrix.game.folder }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir apk
+          cp ${{ matrix.game.script }} apk/main.py
+          cp intro_video.dat icon.png android/buildozer.spec apk/
+          chmod -R 777 apk
+          docker run --rm --volume "$PWD/apk":/home/user/hostcwd kivy/buildozer android debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.game.name }}-android-apk
+          path: ${{ matrix.game.folder }}/apk/bin/*.apk
+          if-no-files-found: error

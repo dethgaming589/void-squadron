@@ -1,0 +1,5429 @@
+import array
+import json
+import math
+import os
+import random
+import sys
+import weakref
+import io
+import zipfile
+import pygame
+from pygame._sdl2 import controller
+
+# 1. Setup
+pygame.init()
+WIDTH, HEIGHT = 600, 700
+TEXT_SIZE = 0.9  # UI lettering, compared with the 3-pixel art grid
+text_art = weakref.WeakSet()  # every picture of UI words
+
+
+class GameScreen(pygame.Surface):
+    """Remembers where words were put, so that pixelizing the picture leaves them sharp."""
+
+    def blit(self, source, dest, *args, **kwargs):
+        box = super().blit(source, dest, *args, **kwargs)
+        if source in text_art and hasattr(self, "text_boxes"):
+            self.text_boxes.append(box)
+        return box
+
+
+screen = GameScreen((WIDTH, HEIGHT))  # the game draws here, then it is shown in the window
+screen.text_boxes = []
+
+# ---- Cartoon style: inked shapes, chunky text and our own glass buttons ----
+INK = (22, 10, 40)
+plain = {name: getattr(pygame.draw, name) for name in ("polygon", "circle", "ellipse", "rect")}
+
+
+def inked(name, before_width):
+    """Wrap a pygame shape so that sprite-sized filled shapes get a dark cartoon outline."""
+    draw = plain[name]
+
+    def shape_with_ink(surface, color, *args, **options):
+        box = draw(surface, color, *args, **options)
+        width = options.get("width", args[before_width] if len(args) > before_width else 0)
+        if surface is screen and width == 0 and min(box.size) >= 9 and max(box.size) <= 170:
+            extra_options = {k: v for k, v in options.items() if k != "width"}
+            draw(surface, INK, *args[:before_width], 3, **extra_options)
+            if name == "circle" and 9 <= box.width // 2 <= 30:  # a little shine
+                plain["circle"](surface, (255, 255, 255), (box.x + box.width * 0.32, box.y + box.height * 0.3),
+                                box.width * 0.09)
+        return box
+
+    return shape_with_ink
+
+
+for shape_name, position in (("polygon", 1), ("circle", 2), ("ellipse", 1), ("rect", 1)):
+    setattr(pygame.draw, shape_name, inked(shape_name, position))
+
+
+# our own rounded space lettering: (width, strokes) on a grid 4 units tall
+text_cache = {}
+
+
+# ---- Pixel lettering ----
+# drawn dot by dot, on the same 3-pixel grid as the characters
+BIG_FONT = {
+    "A": "01110 10001 10001 11111 10001 10001 10001", "B": "11110 10001 10001 11110 10001 10001 11110", "C": "01111 10000 10000 10000 10000 10000 01111",
+    "D": "11110 10001 10001 10001 10001 10001 11110", "E": "11111 10000 10000 11110 10000 10000 11111", "F": "11111 10000 10000 11110 10000 10000 10000",
+    "G": "01111 10000 10000 10111 10001 10001 01110", "H": "10001 10001 10001 11111 10001 10001 10001", "I": "111 010 010 010 010 010 111",
+    "J": "00111 00010 00010 00010 00010 10010 01100", "K": "10001 10010 10100 11000 10100 10010 10001", "L": "10000 10000 10000 10000 10000 10000 11111",
+    "M": "10001 11011 10101 10101 10001 10001 10001", "N": "10001 11001 11001 10101 10011 10011 10001", "O": "01110 10001 10001 10001 10001 10001 01110",
+    "P": "11110 10001 10001 11110 10000 10000 10000", "Q": "01110 10001 10001 10001 10101 10010 01101", "R": "11110 10001 10001 11110 10100 10010 10001",
+    "S": "01111 10000 10000 01110 00001 00001 11110", "T": "11111 00100 00100 00100 00100 00100 00100", "U": "10001 10001 10001 10001 10001 10001 01110",
+    "V": "10001 10001 10001 10001 01010 01010 00100", "W": "10001 10001 10001 10101 10101 10101 01010", "X": "10001 10001 01010 00100 01010 10001 10001",
+    "Y": "10001 10001 01010 00100 00100 00100 00100", "Z": "11111 00001 00010 00100 01000 10000 11111", "0": "01110 10001 10011 10101 11001 10001 01110",
+    "1": "010 110 010 010 010 010 111", "2": "01110 10001 00001 00110 01000 10000 11111", "3": "11110 00001 00001 01110 00001 00001 11110",
+    "4": "00010 00110 01010 10010 11111 00010 00010", "5": "11111 10000 11110 00001 00001 10001 01110", "6": "00110 01000 10000 11110 10001 10001 01110",
+    "7": "11111 00001 00010 00100 01000 01000 01000", "8": "01110 10001 10001 01110 10001 10001 01110", "9": "01110 10001 10001 01111 00001 00010 01100",
+    ":": "0 1 0 0 0 1 0", ".": "0 0 0 0 0 0 1", ",": "00 00 00 00 00 01 10",
+    "!": "1 1 1 1 1 0 1", "?": "01110 10001 00001 00110 00100 00000 00100", "-": "000 000 000 111 000 000 000",
+    "+": "000 010 010 111 010 010 000", "(": "01 10 10 10 10 10 01", ")": "10 01 01 01 01 01 10",
+    "/": "001 001 010 010 010 100 100", "'": "1 1 0 0 0 0 0", "=": "000 000 111 000 111 000 000",
+    "_": "00000 00000 00000 00000 00000 00000 11111",
+    "%": "11001 11010 00010 00100 01000 01011 10011",
+}
+SMALL_FONT = {
+    "A": "010 101 111 101 101", "B": "110 101 110 101 110", "C": "011 100 100 100 011",
+    "D": "110 101 101 101 110", "E": "111 100 110 100 111", "F": "111 100 110 100 100",
+    "G": "011 100 101 101 011", "H": "101 101 111 101 101", "I": "111 010 010 010 111",
+    "J": "001 001 001 101 010", "K": "101 101 110 101 101", "L": "100 100 100 100 111",
+    "M": "10001 11011 10101 10001 10001", "N": "1001 1101 1011 1001 1001", "O": "010 101 101 101 010",
+    "P": "110 101 110 100 100", "Q": "010 101 101 110 011", "R": "110 101 110 101 101",
+    "S": "011 100 010 001 110", "T": "111 010 010 010 010", "U": "101 101 101 101 111",
+    "V": "101 101 101 101 010", "W": "10001 10001 10101 11011 10001", "X": "101 101 010 101 101",
+    "Y": "101 101 010 010 010", "Z": "111 001 010 100 111", "0": "111 101 101 101 111",
+    "1": "010 110 010 010 111", "2": "110 001 010 100 111", "3": "110 001 010 001 110",
+    "4": "101 101 111 001 001", "5": "111 100 110 001 110", "6": "011 100 110 101 010",
+    "7": "111 001 010 010 010", "8": "010 101 010 101 010", "9": "010 101 011 001 110",
+    ":": "0 1 0 1 0", ".": "0 0 0 0 1", ",": "00 00 00 01 10",
+    "!": "1 1 1 0 1", "?": "110 001 010 000 010", "-": "000 000 111 000 000",
+    "+": "000 010 111 010 000", "(": "01 10 10 10 01", ")": "10 01 01 01 10",
+    "/": "001 001 010 100 100", "'": "1 1 0 0 0", "=": "000 111 000 111 000",
+    "_": "000 000 000 000 111",
+    "%": "101 001 010 100 101",
+}
+DOT = 3
+
+
+def pixel_text(text, size, color):
+    """Capitals built from square dots, with the sprites' dark outline around bright words."""
+    font_table, dot = (SMALL_FONT, DOT) if size <= 28 else (BIG_FONT, DOT if size < 48 else DOT * 2)
+
+    def measure(table):
+        return sum(3 if c == " " else len(table[c].split()[0]) + 1 for c in text) + 1
+
+    if measure(font_table) * dot > WIDTH - 8:  # keep long lines on the screen
+        font_table, dot = SMALL_FONT, DOT
+    tall = len(font_table["A"].split())
+    art = pygame.Surface((max(1, measure(font_table)), tall + 2), pygame.SRCALPHA)
+    x = 1
+    for char in text:
+        if char == " ":
+            x += 3
+            continue
+        rows = font_table[char].split()
+        for y, row in enumerate(rows):
+            for i, bit in enumerate(row):
+                if bit == "1":
+                    art.set_at((x + i, y + 1), color)
+        x += len(rows[0]) + 1
+    if sum(tuple(color)[:3]) >= 200:
+        ink = pygame.mask.from_surface(art).to_surface(setcolor=INK, unsetcolor=(0, 0, 0, 0))
+        edged = pygame.Surface(art.get_size(), pygame.SRCALPHA)
+        for step in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            edged.blit(ink, step)
+        edged.blit(art, (0, 0))
+        art = edged
+    wide, tall = art.get_width() * dot, art.get_height() * dot
+    big = pygame.transform.scale(art, (wide * 9, tall * 9))  # enlarge first, so the smaller size stays crisp
+    return pygame.transform.smoothscale(big, (round(wide * TEXT_SIZE), round(tall * TEXT_SIZE)))
+
+
+class ToonFont(pygame.font.Font):
+    """All game text: pixel capitals to match the characters."""
+
+    def __init__(self, name, size):
+        super().__init__(name, size)
+        self.points = size
+
+    def render(self, text, antialias, color, background=None):
+        text = str(text).upper()
+        key = (text, self.points, tuple(color))
+        if key not in text_cache:
+            if any(char != " " and char not in SMALL_FONT for char in text):
+                return super().render(text, False, color)  # a symbol we have not drawn
+            if len(text_cache) > 600:
+                text_cache.clear()
+            text_cache[key] = pixel_text(text, self.points, color)
+        text_art.add(text_cache[key])
+        return text_cache[key]
+
+
+def toon_eyes(x, y, gap, size):
+    """A pair of cartoon eyes that look a little downward."""
+    for side in (-1, 1):
+        spot = (x + side * gap, y)
+        plain["circle"](screen, INK, spot, size + 2)
+        plain["circle"](screen, (255, 255, 255), spot, size)
+        plain["circle"](screen, INK, (spot[0] - side * size * 0.2, y + size * 0.25), size * 0.5)
+
+
+def chunky_line(draw):
+    def thick(surface, color, start, end, width=1):
+        if surface.get_width() >= WIDTH:
+            width = max(DOT, int(width))
+        return draw(surface, color, start, end, width)
+    return thick
+
+
+def chunky_lines(draw):
+    def thick(surface, color, closed, points, width=1):
+        if surface.get_width() >= WIDTH:
+            width = max(DOT, int(width))
+        return draw(surface, color, closed, points, width)
+    return thick
+
+
+def chunky_circle(draw):
+    def thick(surface, color, center, radius, width=0, *args, **kwargs):
+        if surface.get_width() >= WIDTH:
+            radius = max(2, radius)
+            width = max(DOT, int(width)) if width else 0
+        return draw(surface, color, center, radius, width, *args, **kwargs)
+    return thick
+
+
+pygame.draw.line = chunky_line(pygame.draw.line)
+pygame.draw.lines = chunky_lines(pygame.draw.lines)
+pygame.draw.circle = chunky_circle(pygame.draw.circle)
+plain["circle"] = chunky_circle(plain["circle"])
+
+
+shown_words = []  # where the words were on the last picture
+
+
+def pixelize(surface):
+    """Put a whole picture on the characters' grid: one color for every 3x3 square."""
+    wide, tall = surface.get_width(), surface.get_height()
+    keep = []  # the words, exactly as drawn (including anything laid over them)
+    for box in getattr(surface, "text_boxes", []):
+        left, top = box.left // DOT * DOT, box.top // DOT * DOT
+        area = pygame.Rect(left, top, -(-(box.right - left) // DOT) * DOT, -(-(box.bottom - top) // DOT) * DOT)
+        area = area.clip(surface.get_rect())
+        if area.width and area.height:
+            keep.append((area.topleft, surface.subsurface(area).copy()))
+    cut = surface.subsurface((0, 0, wide - wide % DOT, tall - tall % DOT))
+    little = pygame.transform.scale(cut, (cut.get_width() // DOT, cut.get_height() // DOT))
+    surface.blit(pygame.transform.scale(little, cut.get_size()), (0, 0))
+    if tall % DOT:  # fill the thin strip left at the bottom
+        surface.blit(surface.subsurface((0, cut.get_height() - 1, wide, 1)).copy(), (0, cut.get_height()))
+    for spot, patch in keep:
+        surface.blit(patch, spot)
+    if hasattr(surface, "text_boxes"):
+        shown_words[:] = surface.text_boxes
+        surface.text_boxes.clear()
+
+
+own_pixels = []  # a screen that has already done this itself, so its title stays smooth
+
+
+button_cache = {}
+# the color of each face button, as printed on the controller
+FACE_COLORS = {"Cross": (110, 170, 255), "Circle": (255, 100, 110), "Square": (255, 130, 210),
+               "Triangle": (90, 235, 180), "A": (100, 225, 90), "B": (255, 90, 90), "X": (80, 170, 255),
+               "Y": (255, 210, 70)}
+
+
+def put_centered(art, mark, spot):
+    """Place lettering by the pixels you can see, not by its empty margins."""
+    art.blit(mark, mark.get_rect(topleft=(0, 0)).move(spot[0] - mark.get_bounding_rect().centerx,
+                                                      spot[1] - mark.get_bounding_rect().centery))
+
+
+def draw_badge(art, icon, h):
+    """A keycap for the keyboard or a round button for a controller. Returns where it ends."""
+    kind, name = icon.split(":", 1)
+    tall = h - 8 if h < 36 else h - 14
+    if kind == "pad" and name in FACE_COLORS:
+        color, spot = FACE_COLORS[name], (7 + tall // 2, h // 2)
+        x, y, r = *spot, tall * 0.24
+        plain["circle"](art, (16, 10, 30), spot, tall / 2)
+        plain["circle"](art, color, spot, tall / 2, 2)
+        line = max(2, tall // 10)
+        if name == "Cross":
+            for side in (-1, 1):
+                pygame.draw.line(art, color, (x - r, y - r * side), (x + r, y + r * side), line + 1)
+        elif name == "Circle":
+            plain["circle"](art, color, spot, r * 1.15, line)
+        elif name == "Square":
+            plain["rect"](art, color, (x - r, y - r, r * 2 + 1, r * 2 + 1), line)
+        elif name == "Triangle":
+            plain["polygon"](art, color, [(x, y - r * 1.3), (x + r * 1.25, y + r), (x - r * 1.25, y + r)], line)
+        else:
+            mark = ToonFont(None, int(tall * 1.15)).render(name, True, color)
+            put_centered(art, mark, spot)
+        return 7 + tall
+    # keycaps are light; shoulder and menu buttons on a controller are dark
+    face, ink = ((235, 236, 248), (30, 20, 55)) if kind == "key" else ((16, 10, 30), (255, 255, 255))
+    mark = ToonFont(None, max(15, int(tall * 0.8))).render(name, True, ink)
+    cap = pygame.Rect(0, 0, max(tall, mark.get_width() + 8), tall)
+    cap.midleft = (7, h // 2)
+    plain["rect"](art, face, cap, border_radius=6)
+    plain["rect"](art, INK if kind == "key" else (210, 210, 230), cap, 2, border_radius=6)
+    put_centered(art, mark, cap.center)
+    return cap.right
+
+
+def glass_button(rect, label, color, surface=None, icon="", lit=False, size=30):
+    """A dark glass button with a colored glow, an inked rim and an optional badge."""
+    surface = screen if surface is None else surface
+    rect = pygame.Rect(rect)
+    key = (rect.size, label, tuple(color), icon, lit, size)
+    if key not in button_cache:
+        if len(button_cache) > 300:
+            button_cache.clear()
+        w, h = rect.size
+        art = pygame.Surface((w, h), pygame.SRCALPHA)
+        round_off = max(8, int(h * 0.36))
+        body = art.get_rect()
+        plain["rect"](art, (34, 20, 66, 225), body, border_radius=round_off)
+        glow = pygame.Surface((w, h), pygame.SRCALPHA)
+        for i in range(7):  # light pooling at the bottom of the glass
+            spread = pygame.Rect(0, 0, w * (0.85 - i * 0.09), h * (0.75 - i * 0.08))
+            spread.center = (w // 2, h - 2)
+            plain["ellipse"](glow, (*color, 34 if not lit else 60), spread)
+        art.blit(glow, (0, 0))
+        shine = pygame.Surface((w, h), pygame.SRCALPHA)
+        plain["rect"](shine, (255, 255, 255, 40), (7, 5, w - 14, h * 0.34), border_radius=round_off)
+        art.blit(shine, (0, 0))
+        plain["rect"](art, INK, body, 4, border_radius=round_off)
+        plain["rect"](art, color if lit else (185, 170, 235), body.inflate(-6, -6), 2, border_radius=round_off - 2)
+        left, words = 0, []  # where the lettering sits inside this button
+        if icon.startswith(("key:", "pad:")) and not label:  # a lone badge sits in the middle
+            alone = pygame.Surface((w + 40, h), pygame.SRCALPHA)
+            draw_badge(alone, icon, h)
+            used = alone.get_bounding_rect()
+            art.blit(alone, (w // 2 - used.centerx, 0))
+            words.append(used.move(w // 2 - used.centerx, 0))
+        elif icon.startswith(("key:", "pad:")):
+            left = draw_badge(art, icon, h)
+            words.append(pygame.Rect(3, 3, left, h - 6))
+        elif icon:
+            badge = pygame.Rect(0, 0, h - 16, h - 16)
+            badge.midleft = (9, h // 2)
+            plain["rect"](art, color, badge, border_radius=badge.width // 3)
+            plain["rect"](art, INK, badge, 2, border_radius=badge.width // 3)
+            x, y, r = *badge.center, badge.width * 0.28
+            if icon == "go":
+                plain["polygon"](art, INK, [(x - r * 0.7, y - r), (x + r, y), (x - r * 0.7, y + r)])
+            elif icon == "cross":
+                for side in (-1, 1):
+                    plain["polygon"](art, INK, [(x - r - 2, y - r * side), (x - r, y - r * side - 2 * side),
+                                               (x + r + 2, y + r * side), (x + r, y + r * side + 2 * side)])
+            elif icon == "star":
+                plain["polygon"](art, INK, [(x + math.cos(i * math.pi / 5 - math.pi / 2) * r * (1.4 if i % 2 == 0 else 0.6),
+                                             y + math.sin(i * math.pi / 5 - math.pi / 2) * r * (1.4 if i % 2 == 0 else 0.6))
+                                            for i in range(10)])
+            else:
+                mark = ToonFont(None, max(14, int(badge.height * 0.95))).render(icon, True, INK)
+                art.blit(mark, mark.get_rect(center=badge.center))
+            left = badge.right
+        if label:
+            text = ToonFont(None, size).render(label, True, (255, 255, 255))
+            room = w - left - 14
+            if text.get_width() > room:
+                text = ToonFont(None, 22).render(label, True, (255, 255, 255))  # the narrower letters
+            words.append(art.blit(text, text.get_rect(center=((left + w) // 2, h // 2))))
+        button_cache[key] = art, words
+    art, words = button_cache[key]
+    surface.blit(art, rect)
+    if hasattr(surface, "text_boxes"):
+        surface.text_boxes.extend(box.move(rect.topleft) for box in words)
+
+
+MINT, PINK, SUN, AQUA, PLUM = (80, 235, 110), (255, 80, 170), (255, 196, 70), (80, 205, 255), (190, 140, 255)
+
+# ---- Device detection, touch buttons and settings ----
+ON_PHONE = (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ
+            or "ANDROID_ROOT" in os.environ or sys.platform == "ios")
+# inside a packaged app, keep settings and music next to the app itself
+GAME_FOLDER = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+PANEL = 300  # height of the touch button area under the game
+MODES = ["Auto", "Touch", "Keyboard"]
+SETTINGS_FILE = os.path.join(GAME_FOLDER, "void_settings.json")
+settings = {"controls": "Auto", "music": True, "sound": True, "pad_type": "Auto", "binds": {},
+            "music_source": "Game", "music_folder": "", "display": "Full screen", "resolution": "Auto",
+            "music_volume": 100, "sound_volume": 100}
+try:
+    with open(SETTINGS_FILE) as file:
+        settings.update(json.load(file))
+except (OSError, ValueError):
+    pass  # first run, or an unreadable file: use the defaults
+if settings["display"] not in ("Windowed", "Full screen", "Hybrid"):
+    settings["display"] = "Windowed"
+if not (settings["resolution"] == "Auto" or all(n.isdigit() and int(n) > 0 for n in str(settings["resolution"]).split("x"))
+        and str(settings["resolution"]).count("x") == 1):
+    settings["resolution"] = "Auto"
+
+DEFAULT_FOLDER = os.path.join(GAME_FOLDER, "my_music")
+settings["music_folder"] = settings["music_folder"] or DEFAULT_FOLDER
+SONG_END, MENU_MOVE, MENU_PICK = pygame.USEREVENT + 1, pygame.USEREVENT + 2, -5
+
+real_get, real_pressed, real_flip = pygame.event.get, pygame.key.get_pressed, pygame.display.flip
+fingers = {}          # which key each finger is holding down
+saw_touch = False     # set when a computer turns out to have a touchscreen
+window = None
+
+# (label, key, rectangle inside the button area)
+BUTTONS = [(str(i + 1), pygame.K_1 + i, pygame.Rect(3 + i * 66, 4, 62, 50)) for i in range(9)]
+BUTTONS += [(c, getattr(pygame, "K_" + c.lower()), pygame.Rect(3 + i * 100, 60, 94, 54)) for i, c in enumerate("ZXCVBN")]
+BUTTONS += [("UP", pygame.K_UP, pygame.Rect(78, 120, 68, 58)), ("LEFT", pygame.K_LEFT, pygame.Rect(6, 180, 68, 58)),
+            ("RIGHT", pygame.K_RIGHT, pygame.Rect(150, 180, 68, 58)), ("DOWN", pygame.K_DOWN, pygame.Rect(78, 238, 68, 58))]
+BUTTONS += [("T", pygame.K_t, pygame.Rect(236, 122, 78, 54)), ("TAB", pygame.K_TAB, pygame.Rect(320, 122, 78, 54)),
+            ("OK", pygame.K_RETURN, pygame.Rect(236, 182, 162, 54)), ("R", pygame.K_r, pygame.Rect(236, 242, 50, 54)),
+            ("H", pygame.K_h, pygame.Rect(292, 242, 50, 54)), ("SET", pygame.K_ESCAPE, pygame.Rect(348, 242, 50, 54))]
+BUTTONS += [("SAVE", pygame.K_k, pygame.Rect(404, 122, 80, 40))]
+BUTTONS += [("JUMP", pygame.K_j, pygame.Rect(150, 120, 68, 58))]
+BUTTONS += [("FIRE", pygame.K_SPACE, pygame.Rect(420, 130, 164, 160))]
+
+
+def touch_mode():
+    if settings["controls"] == "Auto":
+        return ON_PHONE or saw_touch
+    return settings["controls"] == "Touch"
+
+
+DISPLAYS = ["Windowed", "Full screen", "Full screen fit", "Hybrid"]  # "fit" keeps the game's shape
+COMMON_SIZES = [(600, 700), (900, 1050), (1024, 768), (1280, 720), (1280, 800), (1366, 768), (1600, 900),
+                (1920, 1080), (1920, 1200), (2560, 1080), (2560, 1440), (3440, 1440), (3840, 2160)]
+view = pygame.Rect(0, 0, WIDTH, HEIGHT)  # where the game sits inside the window
+canvas = None  # the game plus the touch buttons, at their true size
+
+
+def game_size():
+    return WIDTH, HEIGHT + PANEL if touch_mode() else HEIGHT
+
+
+def monitor_size():
+    """Ask the system how big your main monitor is."""
+    sizes = pygame.display.get_desktop_sizes()
+    return sizes[0] if sizes and min(sizes[0]) > 0 else (WIDTH, HEIGHT)
+
+
+def resolutions():
+    """Auto, then every common size that fits your monitor, then the monitor's own size."""
+    wide, tall = monitor_size()
+    fits = {(w, h) for w, h in COMMON_SIZES if w <= wide and h <= tall} | {(wide, tall)}
+    return ["Auto"] + [f"{w}x{h}" for w, h in sorted(fits)]
+
+
+def open_window():
+    """Windowed: a normal resizable window. Full screen: fills the monitor.
+    Hybrid: a borderless window as tall as the screen, with your desktop visible beside it."""
+    global window, canvas
+    wide, tall = game_size()
+    canvas = pygame.Surface((wide, tall))
+    desk_wide, desk_tall = monitor_size()
+    os.environ["SDL_VIDEO_CENTERED"] = "1"
+    chosen = None  # a resolution you picked, or None for automatic
+    if settings["resolution"] in resolutions()[1:] and not ON_PHONE:
+        chosen = tuple(int(n) for n in settings["resolution"].split("x"))
+    if ON_PHONE or settings["display"].startswith("Full screen"):
+        window = pygame.display.set_mode(chosen or (desk_wide, desk_tall), pygame.FULLSCREEN)
+    elif settings["display"] == "Hybrid":
+        high = min(desk_tall, chosen[1]) if chosen else desk_tall
+        window = pygame.display.set_mode((wide * high // tall, high), pygame.NOFRAME)
+    elif chosen:
+        window = pygame.display.set_mode(chosen, pygame.RESIZABLE)
+    else:  # Auto: as large as your monitor comfortably allows
+        k = min((desk_tall - 80) / tall, desk_wide / wide) if desk_tall > 200 else 1.0
+        window = pygame.display.set_mode((int(wide * k), int(tall * k)), pygame.RESIZABLE)
+
+
+def to_game(x, y):
+    """Turn a spot in the window into a spot in the game."""
+    return (x - view.x) * game_size()[0] / view.width, (y - view.y) * game_size()[1] / view.height
+
+
+title_wall = []  # extra clips that play beside the title screen
+
+
+def fill_edges():
+    """Cover the parts of the screen the game does not reach, without stretching the game."""
+    sides = [pygame.Rect(0, 0, view.left, window.get_height()),
+             pygame.Rect(view.right, 0, window.get_width() - view.right, window.get_height())]
+    if title_wall and view.height == window.get_height():  # more gameplay video on each side
+        for strip, picture, step in zip(sides, title_wall, (-1, 1)):
+            if strip.width <= 0:
+                continue
+            clip = pygame.transform.smoothscale(picture, view.size)
+            window.set_clip(strip)
+            spot = clip.get_rect(center=strip.center)
+            while strip.colliderect(spot):  # repeat on very wide screens
+                window.blit(clip, spot)
+                spot.x += step * view.width
+            window.set_clip(None)
+        for x in (view.left - 3, view.right):
+            window.fill((12, 4, 28), (x, 0, 3, window.get_height()))
+        return
+    # a soft, dim enlargement of the game itself
+    small = pygame.transform.smoothscale(canvas.convert(), (36, 42))
+    wide, tall = window.get_size()
+    crop = pygame.Rect((0, 0), pygame.Rect(0, 0, wide, tall).fit(small.get_rect()).size)
+    crop.center = small.get_rect().center
+    pygame.transform.smoothscale(small.subsurface(crop), (wide, tall), window)
+    window.fill((105, 105, 125), special_flags=pygame.BLEND_RGB_MULT)
+
+
+def show():
+    """Scale the game, and the buttons if needed, to fit the real window."""
+    global window, canvas, view
+    window = pygame.display.get_surface()  # it changes when you resize the window
+    if canvas.get_size() != game_size():
+        canvas = pygame.Surface(game_size())
+    if own_pixels:
+        own_pixels.clear()
+    else:
+        pixelize(screen)
+    canvas.blit(screen, (0, 0))
+    if touch_mode():
+        plain["rect"](canvas, (0, 0, 0), (0, HEIGHT, WIDTH, PANEL))
+        tints = {"FIRE": PINK, "JUMP": MINT, "OK": MINT, "SET": PLUM, "R": SUN, "H": SUN, "T": SUN, "TAB": SUN}
+        for label, key, rect in BUTTONS if SHOW_BUTTONS else []:  # hidden ones still work
+            tint = tints.get(label, PLUM if label.isdigit() else AQUA)
+            glass_button(rect.move(0, HEIGHT), label, tint, surface=canvas, lit=key in fingers.values(),
+                         size=44 if label == "FIRE" else 30)
+    if settings["display"] == "Full screen" and not ON_PHONE:
+        view = window.get_rect()  # the picture covers the whole screen, edge to edge
+    else:
+        view = canvas.get_rect().fit(window.get_rect())  # keeps the shape, with black bars if needed
+    window.fill((0, 0, 0))
+    if view.width < window.get_width() - 2 or view.height < window.get_height() - 2:
+        fill_edges()
+    if view.size == canvas.get_size():
+        window.blit(canvas, view)
+    else:  # sharp pixels when growing, smooth when shrinking
+        stretch = pygame.transform.scale if view.width > canvas.get_width() else pygame.transform.smoothscale
+        window.blit(stretch(canvas, view.size), view)
+    real_flip()
+
+
+def button_at(x, y):
+    return next((key for _, key, rect in BUTTONS if rect.collidepoint(x, y - HEIGHT)), None)
+
+
+# ---- Controllers: PlayStation, Xbox and generic ----
+controller.init()
+PAD_TYPES = ["Auto", "PlayStation", "Xbox", "Generic"]
+ACTIONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start"]  # names used inside the code
+BUTTON_NAMES = {
+    "PlayStation": ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Share", "Options"],
+    "Xbox": ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu"],
+    "Generic": ["Button 1", "Button 2", "Button 3", "Button 4", "L1", "R1", "L2", "R2", "Select", "Start"],
+}
+# which physical button does what, before any custom setup ("b" = button, "a" = trigger axis)
+STANDARD = dict(zip(["b0", "b1", "b2", "b3", "b9", "b10", "a4", "a5", "b4", "b6"], ACTIONS))
+RAW = dict(zip([f"b{i}" for i in range(10)], ACTIONS))  # for pads SDL does not recognise
+ARROWS = {"UP": [pygame.K_UP], "DOWN": [pygame.K_DOWN], "LEFT": [pygame.K_LEFT], "RIGHT": [pygame.K_RIGHT]}
+JUMP = pygame.K_j  # side-scroll jump: J, the JUMP button, or Cross / A on a controller
+PLAY_MAP = dict(ARROWS, A=[pygame.K_SPACE, pygame.K_RETURN], B=[pygame.K_UP, pygame.K_r], X=[pygame.K_z],
+                Y=[pygame.K_x, pygame.K_h], LB=[pygame.K_c], RB=[pygame.K_v], LT=[pygame.K_b], RT=[pygame.K_n],
+                Back=[pygame.K_t], Start=[pygame.K_ESCAPE])
+HANGAR_MAP = dict(ARROWS, X=[pygame.K_1], Y=[pygame.K_2], B=[pygame.K_3], LB=[pygame.K_4], RB=[pygame.K_5],
+                  A=[pygame.K_RETURN], Start=[pygame.K_ESCAPE])
+# side-scroll mode only: Cross / A jumps and Circle / B shoots
+SIDE_MAP = dict(PLAY_MAP, A=[JUMP, pygame.K_RETURN], B=[pygame.K_SPACE])
+side_scrolling = False
+pads = {}  # connected controllers
+tree_cursor = 0
+
+
+def add_pad(index):
+    if controller.is_controller(index):
+        device = controller.Controller(index)
+        pads[device.as_joystick().get_instance_id()] = {"device": device, "raw": False, "name": device.name}
+    else:
+        device = pygame.joystick.Joystick(index)
+        pads[device.get_instance_id()] = {"device": device, "raw": True, "name": device.get_name()}
+
+
+def pad_type():
+    if settings["pad_type"] != "Auto":
+        return settings["pad_type"]
+    names = " ".join(pad["name"].lower() for pad in pads.values())
+    if any(word in names for word in ("sony", "playstation", "ps3", "ps4", "ps5", "dualshock", "dualsense")):
+        return "PlayStation"
+    if "xbox" in names or "x-box" in names or "xinput" in names:
+        return "Xbox"
+    return "Generic"
+
+
+def pad_binds(raw):
+    kind = "raw" if raw else "standard"
+    return settings["binds"].get(kind) or (RAW if raw else STANDARD)
+
+
+class BackToTitle(Exception):
+    """Raised from anywhere in the game to drop what you are doing and show the title."""
+
+
+on_title = False
+combo_held = set()  # which of Select and Start are down
+
+
+def pad_inputs(event):
+    """read_pad, plus the Select + Start shortcut back to the title screen."""
+    found = read_pad(event)
+    if found and found[0] in pads:
+        for code, down in found[1]:
+            action = pad_binds(pads[found[0]]["raw"]).get(code)
+            if action in ("Back", "Start"):
+                (combo_held.add if down else combo_held.discard)(action)
+        if len(combo_held) == 2 and not on_title:
+            combo_held.clear()
+            raise BackToTitle()
+    return found
+
+
+def read_pad(event):
+    """Turn a controller event into (pad id, [(physical code, pressed)]), or None."""
+    types = (pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP, pygame.CONTROLLERAXISMOTION,
+             pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP, pygame.JOYAXISMOTION, pygame.JOYHATMOTION)
+    if event.type not in types:
+        return None
+    pad = pads.get(event.instance_id)
+    raw = event.type in types[3:]
+    if pad is None or pad["raw"] != raw:
+        return event.instance_id, []  # a recognised pad also sends raw events: ignore those
+    if event.type == pygame.JOYHATMOTION:
+        x, y = event.value
+        return event.instance_id, [("LEFT", x < 0), ("RIGHT", x > 0), ("UP", y > 0), ("DOWN", y < 0)]
+    if event.type in (pygame.CONTROLLERAXISMOTION, pygame.JOYAXISMOTION):
+        value = event.value if raw else event.value / 32767
+        if event.axis == 0:
+            return event.instance_id, [("LEFT", value < -0.5), ("RIGHT", value > 0.5)]
+        if event.axis == 1:
+            return event.instance_id, [("UP", value < -0.5), ("DOWN", value > 0.5)]
+        return event.instance_id, [(f"a{event.axis}", value > 0.5)]
+    down = event.type in (pygame.CONTROLLERBUTTONDOWN, pygame.JOYBUTTONDOWN)
+    dpad = {11: "UP", 12: "DOWN", 13: "LEFT", 14: "RIGHT"}
+    if not raw and event.button in dpad:
+        return event.instance_id, [(dpad[event.button], down)]
+    return event.instance_id, [(f"b{event.button}", down)]
+
+
+def pad_press(iid, code, down):
+    """Press or release the keyboard keys that match a controller input."""
+    global tree_cursor
+    source = ("pad", iid, code)
+    held = [k for k in fingers if isinstance(k, tuple) and k[:3] == source]
+    if not down:
+        for k in held:
+            del fingers[k]
+        return []
+    if held:
+        return []  # already held
+    action = code if code in ARROWS else pad_binds(pads[iid]["raw"]).get(code)
+    if code == "b8" and not pads[iid]["raw"] and not globals().get("in_hangar"):
+        fingers[source + (pygame.K_g,)] = pygame.K_g  # right stick click: Starbreaker
+        return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_g)]
+    if globals().get("in_hangar"):
+        keys = HANGAR_MAP.get(action, [])
+    elif globals().get("extra", {}).get("open"):  # skill tree: move a cursor, then buy
+        column, row = divmod(tree_cursor, 3)
+        column = (column + (action == "RIGHT") - (action == "LEFT")) % 3
+        row = (row + (action == "DOWN") - (action == "UP")) % 3
+        tree_cursor = column * 3 + row
+        keys = {"A": [pygame.K_1 + tree_cursor], "B": [pygame.K_t], "Back": [pygame.K_t],
+                "LB": [pygame.K_TAB], "RB": [pygame.K_TAB], "Start": [pygame.K_ESCAPE]}.get(action, [])
+    else:
+        keys = (SIDE_MAP if side_scrolling else PLAY_MAP).get(action, [])
+    for key in keys:
+        fingers[source + (key,)] = key
+    return [pygame.event.Event(pygame.KEYDOWN, key=key) for key in keys]
+
+
+def setup_buttons():
+    """Ask for each button in turn and remember it. Returns False if the window is closed."""
+    if not pads:
+        return True
+    binds, step, raw = {}, 0, None
+    while step < len(ACTIONS):
+        for event in real_get():
+            if event.type == pygame.QUIT:
+                return False
+            found = pad_inputs(event)
+            if found is None:
+                if any(e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE for e in translate([event])):
+                    return True  # cancelled: keep the old buttons
+                continue
+            for code, down in found[1]:
+                if down and code[0] in "ab" and code not in binds and step < len(ACTIONS):
+                    binds[code] = ACTIONS[step]
+                    raw = pads[found[0]]["raw"]
+                    step += 1
+        if step == len(ACTIONS):
+            break
+        screen.fill((12, 14, 32))
+        lines = ["CONTROLLER SETUP", f"Press the button you want as {BUTTON_NAMES[pad_type()][step]}",
+                 f"({step + 1} of {len(ACTIONS)})", "Esc on a keyboard cancels"]
+        for row, line in enumerate(lines):
+            text = font.render(line, True, (255, 255, 255))
+            screen.blit(text, text.get_rect(center=(WIDTH // 2, 220 + row * 60)))
+        show()
+        clock.tick(30)
+    settings["binds"]["raw" if raw else "standard"] = binds
+    fingers.clear()
+    return True
+
+
+PAD_FOR = {"Z": "X", "X": "Y", "C": "LB", "V": "RB", "B": "LT", "N": "RT", "T": "Back",
+           "UP": "B", "SPACE": "A", "ENTER": "A", "R": "B", "H": "Y", "ESC": "Start", "TAB": "RB"}
+HANGAR_FOR = {"1": "X", "2": "Y", "3": "B", "4": "LB", "5": "RB", "ENTER": "A", "ESC": "Start"}
+using_pad = False  # True while a controller is what you last used
+
+
+def button_label(action):
+    """What the button for this action is called on your controller."""
+    pad = next(iter(pads.values()))
+    table = RAW if pad["raw"] else STANDARD
+    code = next((c for c, a in pad_binds(pad["raw"]).items() if a == action), None)
+    return BUTTON_NAMES[pad_type()][ACTIONS.index(table.get(code, action))]
+
+
+def pad_in_use():
+    return using_pad and bool(pads)
+
+
+def key_name(key, hangar=False):
+    """The name to show on screen for a control: a keyboard key or a controller button."""
+    if not pad_in_use():
+        return {"ENTER": "Enter", "ESC": "Esc", "SPACE": "Space"}.get(key, key)
+    if key == "DOWN":
+        return "D-pad down"
+    action = (HANGAR_FOR if hangar else PAD_FOR).get(key)
+    if side_scrolling:
+        action = {"UP": "A", "SPACE": "B"}.get(key, action)
+    return button_label(action) if action else key
+
+
+def button_icon(key, hangar=False):
+    """The picture for a control, matching the keyboard or controller you last used."""
+    name = key_name(key, hangar)
+    if pad_in_use():
+        return "pad:" + ("D-pad" if name.startswith("D-pad") else name.replace("Button ", ""))
+    return "key:" + name
+
+
+def move_hint():
+    return f"Stick: move   Hold {key_name('SPACE')}: fire" if pad_in_use() else "Arrows: move   Hold Space: fire"
+
+
+def translate(events):
+    """Turn taps on the buttons into ordinary key presses."""
+    global saw_touch, using_pad
+    out = []
+    for event in events:
+        if event.type == SONG_END:  # your song finished: play the next one
+            if custom_on and not pygame.mixer.music.get_busy():
+                next_song()
+            continue
+        if event.type == pygame.JOYDEVICEADDED:
+            add_pad(event.device_index)
+            using_pad = True
+            continue
+        if event.type == pygame.JOYDEVICEREMOVED:
+            pads.pop(event.instance_id, None)
+            fingers.clear()
+            continue
+        found = pad_inputs(event)
+        if found is not None:
+            for code, down in found[1]:
+                using_pad = using_pad or down
+                out += pad_press(found[0], code, down)
+            continue
+        if event.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+            if not saw_touch and settings["controls"] == "Auto" and not ON_PHONE:
+                saw_touch = True
+                open_window()
+            using_pad = False
+            finger, (x, y) = event.finger_id, to_game(event.x * window.get_width(), event.y * window.get_height())
+        elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and not getattr(event, "touch", False):
+            finger, (x, y) = "mouse", to_game(*event.pos)  # lets you try the buttons with a mouse
+        else:
+            if event.type == pygame.KEYDOWN:
+                using_pad = False
+            out.append(event)
+            continue
+        if event.type == pygame.MOUSEBUTTONDOWN and y < HEIGHT:
+            out.append(event)  # a click on the game itself, for on-screen buttons
+        if event.type in (pygame.FINGERUP, pygame.MOUSEBUTTONUP):
+            fingers.pop(finger, None)
+            continue
+        key = button_at(x, y) if touch_mode() else None
+        if key != fingers.get(finger):  # a new press, or a finger sliding onto another button
+            fingers.pop(finger, None)
+            if key is not None:
+                fingers[finger] = key
+                out.append(pygame.event.Event(pygame.KEYDOWN, key=key))
+    return out
+
+
+def loudness(name):
+    """0 to 1 for "music" or "sound"."""
+    return settings[name + "_volume"] / 100 if settings[name] else 0
+
+
+def set_volume(name, percent):
+    """Change the music or effects volume. 0 turns it off."""
+    percent = max(0, min(100, percent))
+    settings[name] = percent > 0
+    if percent:
+        settings[name + "_volume"] = percent
+    apply_audio()
+
+
+def volume_of(name):
+    return settings[name + "_volume"] if settings[name] else 0
+
+
+def apply_audio():
+    for versions in TRACKS.values():
+        for sound in versions:
+            sound.set_volume(loudness("music"))
+    if pygame.mixer.get_init():
+        pygame.mixer.music.set_volume(loudness("music"))
+    for sound in SOUNDS.values():
+        sound.set_volume(loudness("sound"))
+
+
+def menu_events(rows):
+    """Events for a menu: controller up/down moves the highlight and A picks it."""
+    events = []
+    for event in real_get():
+        found = pad_inputs(event)
+        if found is None:
+            events += translate([event])
+            continue
+        for code, down in found[1]:
+            if not down:
+                continue
+            action = code if code in ARROWS else pad_binds(pads[found[0]]["raw"]).get(code)
+            if action in ("LEFT", "RIGHT"):
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT if action == "LEFT" else pygame.K_RIGHT))
+            elif action in ("UP", "DOWN"):
+                events.append(pygame.event.Event(MENU_MOVE, step=1 if action == "DOWN" else -1))
+            elif action in ("A", "B", "Start"):
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=MENU_PICK if action == "A" else pygame.K_ESCAPE))
+    return events
+
+
+def settings_menu():
+    """Pauses whatever is happening. Returns False if the window is closed."""
+    frozen = screen.copy()
+    fingers.clear()
+    choice = 0  # highlighted line, for controllers
+    leaving = False  # "Back to desktop" asks twice
+    while True:
+        for event in menu_events(11):
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == MENU_MOVE:
+                choice = (choice + event.step) % 11
+                leaving = False
+                continue
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # click or tap a line
+                spot = to_game(*event.pos)
+                row = next((i for i in range(11) if pygame.Rect(48, 57 + i * 42, WIDTH - 96, 42).collidepoint(spot)), None)
+                if row is None:
+                    continue
+                choice = row
+                event = pygame.event.Event(pygame.KEYDOWN, key=MENU_PICK)
+            if event.type != pygame.KEYDOWN:
+                continue
+            if event.key == MENU_PICK:
+                event = pygame.event.Event(pygame.KEYDOWN, 
+                                           key=pygame.K_q if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
+            if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK, pygame.K_RETURN):
+                screen.blit(frozen, (0, 0))
+                fingers.clear()
+                return True
+            if event.key == pygame.K_q:
+                if leaving:  # second press: close the game
+                    save_settings()
+                    return False
+                leaving = True
+                continue
+            leaving = False
+            if event.key == pygame.K_1:
+                settings["controls"] = MODES[(MODES.index(settings["controls"]) + 1) % len(MODES)]
+                fingers.clear()
+                open_window()
+            elif event.key in (pygame.K_2, pygame.K_3):  # each press is quieter, then off, then full
+                choice = 1 if event.key == pygame.K_2 else 2
+                name = "music" if choice == 1 else "sound"
+                set_volume(name, volume_of(name) - 20 if volume_of(name) else 100)
+                play_music(wanted)
+                sfx("gun")  # hear the new level
+            elif event.key in (pygame.K_LEFT, pygame.K_RIGHT) and choice in (1, 2):
+                name = "music" if choice == 1 else "sound"
+                set_volume(name, volume_of(name) + (10 if event.key == pygame.K_RIGHT else -10))
+                play_music(wanted)
+                sfx("gun")
+            elif event.key == pygame.K_7:
+                settings["display"] = DISPLAYS[(DISPLAYS.index(settings["display"]) + 1) % len(DISPLAYS)]
+                fingers.clear()
+                open_window()
+            elif event.key == pygame.K_8:
+                now, choices = settings["resolution"], resolutions()
+                settings["resolution"] = choices[(choices.index(now) + 1) % len(choices) if now in choices else 0]
+                fingers.clear()
+                open_window()
+            elif event.key == pygame.K_9:
+                fingers.clear()
+                save_settings()
+                if not on_title:
+                    raise BackToTitle()
+                return True
+            elif event.key == pygame.K_0:
+                if not on_title and not globals().get("in_hangar") and not globals().get("game_over"):
+                    globals()["sleep_requested"] = True
+                    screen.blit(frozen, (0, 0))
+                    fingers.clear()
+                    return True
+            elif event.key == pygame.K_6:
+                if not music_menu():
+                    return False
+            elif event.key == pygame.K_4:
+                settings["pad_type"] = PAD_TYPES[(PAD_TYPES.index(settings["pad_type"]) + 1) % len(PAD_TYPES)]
+            elif event.key == pygame.K_5:
+                if not setup_buttons():
+                    return False
+            save_settings()
+        screen.fill((12, 14, 32))
+        kind = pad_type()
+        lines = [f"1 - Controls: {settings['controls']}",
+                 f"2 - Music volume: {str(volume_of('music')) + '%' if settings['music'] else 'off'}",
+                 f"3 - Effects volume: {str(volume_of('sound')) + '%' if settings['sound'] else 'off'}",
+                 f"4 - Controller type: {settings['pad_type']}" + (f" ({kind})" if settings["pad_type"] == "Auto" else ""),
+                 "5 - Set up controller buttons",
+                 "6 - My music",
+                 f"7 - Display: {settings['display']}",
+                 "8 - Resolution: " + (settings["resolution"] if settings["resolution"] in resolutions()[1:]
+                                       else "Auto ({}x{})".format(*pygame.display.get_surface().get_size())),
+                 "9 - Back to title",
+                 "0 - Save and sleep",
+                 "Q - " + ("Press again to quit (unsaved run is lost)" if leaving else "Back to desktop")]
+        small = ToonFont(None, 28)
+        def write(line, y, color=(255, 255, 255), use=font):
+            text = use.render(line, True, color)
+            screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
+        write("SETTINGS", 30)
+        for row, line in enumerate(lines):
+            number, words = line.split(" - ", 1)
+            glass_button((48, 57 + row * 42, WIDTH - 96, 42), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, PINK)[row],
+                         icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
+                         lit=pad_in_use() and row == choice, size=28)
+        connected = next(iter(pads.values()))["name"][:30] if pads else "none"
+        write(f"{'Phone' if ON_PHONE else 'Computer'}, screen {'{}x{}'.format(*monitor_size())}", 531, use=small)
+        write(f"Controller: {connected}", 555, use=small)
+        if pads:  # show the layout with this controller's button names
+            names = BUTTON_NAMES[kind]
+            jobs = ["fire / OK", "jump, wormhole", "triple / special", "slow / dash", "shield / heal",
+                    "light beam", "missiles", "clone", "skill tree", "settings"]
+            for i, (name, job) in enumerate(zip(names, jobs)):
+                label = small.render(f"{name}: {job}", True, (180, 200, 240))
+                screen.blit(label, (40 + (i % 2) * 290, 570 + (i // 2) * 18))
+        else:
+            write("Volume: press 2 or 3, then Left/Right", 609, use=small)
+        write(f"{button_label('B')} - back to the game" if pad_in_use() else "Esc or OK - back to the game", 678, use=small)
+        show()
+        clock.tick(30)
+
+
+def get_events(*args, **kwargs):
+    events = translate(real_get(*args, **kwargs))
+    for event in events:
+        if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK):
+            if not settings_menu():
+                return [pygame.event.Event(pygame.QUIT)]
+            return []
+    return events
+
+
+class HeldKeys:
+    """Keys held on the keyboard or on the touch buttons."""
+    def __init__(self):
+        self.keys = real_pressed()
+
+    def __getitem__(self, key):
+        return key in fingers.values() or self.keys[key]
+
+
+# every screen in the game uses these three, so they all get touch support
+pygame.event.get, pygame.key.get_pressed, pygame.display.flip = get_events, HeldKeys, show
+
+
+def make_icon(size=512):
+    """The game's icon: a starfighter climbing through space."""
+    art = pygame.Surface((512, 512))
+    art.fill((12, 16, 40))
+    for i in range(60):  # stars
+        pygame.draw.circle(art, (200, 210, 255), ((i * 197) % 512, (i * 311) % 512), 2 + i % 3)
+    for x in (222, 290):  # engine flames
+        pygame.draw.polygon(art, (90, 180, 255), [(x - 20, 380), (x + 20, 380), (x, 490)])
+        pygame.draw.polygon(art, (220, 245, 255), [(x - 9, 380), (x + 9, 380), (x, 440)])
+    hull = [(256, 40), (292, 190), (460, 330), (460, 372), (310, 345), (322, 392),
+            (190, 392), (202, 345), (52, 372), (52, 330), (220, 190)]
+    pygame.draw.polygon(art, (255, 190, 60), hull)
+    pygame.draw.polygon(art, (240, 244, 255), hull, 9)
+    pygame.draw.ellipse(art, (40, 90, 150), (228, 165, 56, 130))  # cockpit window
+    pygame.draw.ellipse(art, (170, 220, 255), (242, 182, 16, 50))
+    for x in (60, 452):  # wing-tip cannons
+        pygame.draw.line(art, (255, 70, 110), (x, 322), (x, 235), 12)
+    return pygame.transform.smoothscale(art, (size, size))
+
+
+pygame.display.set_icon(make_icon(64))
+open_window()
+pygame.display.set_caption("Void Squadron")
+clock = pygame.time.Clock()
+font = ToonFont(None, 36)
+title_font = ToonFont(None, 60)
+
+# Physics settings - change these to change how the game feels
+BOUNCE = 0.6      # how much speed you keep after hitting a wall
+
+# Lasers
+BEAM_TIME = 8  # frames a beam stays on (60 = 1 second)
+AIM_ASSIST = 40  # how far off a beam can be and still lock on (0 turns it off)
+BEAM_GAP = 18  # frames from one shot to the next
+
+# Bosses
+SECTOR_LEVELS = 5  # you reach a new galaxy every 5 levels
+BOSS_EVERY = 3     # a boss battle on levels 3, 6, 9...
+BOSS_AT = 5        # the boss arrives after this many points in its level
+BOSS_HEALTH = 5  # the level 1 boss takes 6 hits; each level adds one, up to 45 more
+BOSS_SPEED = 0.15
+
+# Levels
+START_SPEED = 0.25     # bot speed at level 1
+SPEED_PER_LEVEL = 0.1  # extra speed for each new level
+POINTS_PER_LEVEL = 10
+MAX_LEVEL = 99999
+TOP_SPEED = 2.2  # drones stop getting faster here, so very high levels can still be played
+
+
+def level_of(score):
+    return min(MAX_LEVEL, score // POINTS_PER_LEVEL + 1)
+
+
+# ---- Top score ladder ----
+SCORES_FILE = os.path.join(GAME_FOLDER, "void_scores.json")
+
+
+def load_scores():
+    """The ten best runs, highest first."""
+    try:
+        with open(SCORES_FILE) as file:
+            saved = [{"score": int(e["score"]), "level": int(e["level"]), "pilot": str(e["pilot"])}
+                     for e in json.load(file)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []  # first run, or an unreadable file
+    return sorted(saved, key=lambda e: -e["score"])[:10]
+
+
+def add_score(score, pilot):
+    """Save a finished run. Returns (ladder, your place in it or None)."""
+    ladder = load_scores()
+    entry = {"score": score, "level": level_of(score), "pilot": pilot}
+    place = next((i for i, other in enumerate(ladder) if score > other["score"]), len(ladder))
+    if score <= 0 or place >= 10:
+        return ladder, None
+    ladder.insert(place, entry)
+    del ladder[10:]
+    try:
+        with open(SCORES_FILE, "w") as file:
+            json.dump(ladder, file)
+    except OSError:
+        pass  # could not save: the ladder still shows this once
+    return ladder, place
+
+# Abilities: how long each lasts and how long to recharge (60 = 1 second)
+ABILITIES = {
+    "Z Triple": {"key": pygame.K_z, "lasts": 300, "recharge": 900},
+    "X Slow":   {"key": pygame.K_x, "lasts": 240, "recharge": 900},
+    "C Shield": {"key": pygame.K_c, "lasts": 300, "recharge": 1200},
+    "V Light":  {"key": pygame.K_v, "lasts": 150, "recharge": 1500},
+    "B Missile": {"key": pygame.K_b, "lasts": 1, "recharge": 600},
+    "N Clone":  {"key": pygame.K_n, "lasts": 360, "recharge": 1500},
+}
+active = {name: 0 for name in ABILITIES}    # frames left running
+cooldown = {name: 0 for name in ABILITIES}  # frames until ready again
+
+
+def new_blob():
+    """Make one space blob somewhere above the screen."""
+    return {
+        "x": random.randint(30, WIDTH - 30),
+        "y": random.randint(-300, -30),
+        "drift": random.choice([-2, -1, 1, 2]),
+    }
+
+
+# Ship parts - add your own entries to any of these lists
+# Hull points are measured from the middle of the ship: (left/right, up/down)
+HULLS = [
+    ("Interceptor", [(0, -32), (6, -10), (28, 12), (8, 10), (10, 20), (-10, 20), (-8, 10), (-28, 12), (-6, -10)]),
+    ("Heavy", [(-5, -28), (5, -28), (9, -6), (32, -2), (32, 10), (9, 12), (14, 22), (-14, 22), (-9, 12), (-32, 10), (-32, -2), (-9, -6)]),
+    ("Delta", [(0, -30), (30, 20), (8, 14), (0, 20), (-8, 14), (-30, 20)]),
+]
+COLORS = [("Gold", (255, 190, 60)), ("Mint", (110, 230, 170)),
+          ("Coral", (255, 110, 110)), ("Sky", (100, 180, 255))]
+# (name, thrust, friction)
+ENGINES = [("Balanced", 3.2, 0.7), ("Zippy", 5.0, 0.65), ("Glider", 1.4, 0.85)]
+# (name, hearts, walking speed, frames between shots, color)
+PILOTS = [
+    ("Nova the Ranger", 3, 4, 14, (255, 190, 60)),
+    ("Boulder the Guard", 5, 3, 20, (150, 160, 185)),
+    ("Pip the Scout", 2, 6, 10, (120, 230, 120)),
+    ("Bolt the Robot", 4, 4, 18, (100, 200, 255)),
+]
+ship = {"hull": 0, "color": 0, "engine": 0, "pilot": 0}
+
+
+# pixel ships to match the characters, one per hull, nose up
+PIXEL_SHIPS = [
+    [  # Interceptor
+        ".......l.......", "......lmm......", "......lmm......", ".....lmmmd.....", ".....lvwvd.....",
+        "....llvvvdd....", "....lmvvvmd....", "...llmmkmmdd...", "..llmmmkmmmdd..", ".llmmmmkmmmmdd.",
+        "lmmmdmmmmmdmmmd", "rmd..mmmmm..dmr", "....gkg.gkg....", "....ggg.ggg...."],
+    [  # Heavy
+        ".....lmmmd.....", ".....lvwvd.....", "....llvvvdd....", "....lmvvvmd....", ".gg.lmmkmmd.gg.",
+        ".gg.lmmkmmd.gg.", "lllllmmkmmddddd", "lmmmmmmkmmmmmmd", "lmrmmmmmmmmmrmd", "dddd.mmmmm.dddd",
+        "....lmmmmmd....", "...gkgmmmgkg...", "...ggg...ggg...", "..............."],
+    [  # Delta
+        ".......l.......", "......lmd......", "......lmd......", ".....lvwvd.....", ".....lvvvd.....",
+        "....llvvvdd....", "....lmmkmmd....", "...llmmkmmdd...", "..llmmmkmmmdd..", "..lmmmmkmmmmd..",
+        ".llmmrmmmrmmdd.", "llmmmmmmmmmmmdd", "dddd.gkgkg.dddd", ".....ggggg....."],
+]
+ship_cache = {}
+
+
+def ship_sprite(color):
+    """Your ship in the chosen hull and the given color."""
+    key = (ship["hull"], tuple(color))
+    if key not in ship_cache:
+        ship_cache[key] = pixel_sprite(PIXEL_SHIPS[ship["hull"]], {
+            "m": color, "d": shade_of(color, 0.62), "l": shade_of(color, 1.55), "v": (90, 225, 255),
+            "w": (255, 255, 255), "k": (52, 36, 70), "g": (170, 176, 196), "r": (235, 64, 80)})
+    return ship_cache[key]
+
+
+def draw_ship(x, y):
+    """Draw the fighter using the parts chosen in the hangar."""
+    sprite = ship_sprite(COLORS[ship["color"]][1])
+    flame = random.randint(2, 4)  # flicker, in pixel blocks
+    for side in (-8, 8):
+        for i in range(flame):  # blocky exhaust: white hot, then blue
+            wide = 6 if i < flame - 1 else 3
+            color = (235, 250, 255) if i == 0 else (90, 190, 255) if i == 1 else (70, 110, 230)
+            plain["rect"](screen, color, (x + side - wide // 2, y + 17 + i * 5, wide, 5))
+    screen.blit(sprite, sprite.get_rect(center=(x, y - 3)))
+
+
+def life_icon(on_foot, size=3):
+    """A small copy of what you are playing: your character on foot, your ship in space."""
+    if on_foot:
+        key = ("icon", ship["pilot"], size)
+        if key not in hero_cache:
+            hidden = pygame.Surface((60, 70), pygame.SRCALPHA)
+            draw_explorer(30, 45, (1, 0), hidden)
+            body = hidden.subsurface(hidden.get_bounding_rect())
+            hero_cache[key] = pygame.transform.scale(body, (body.get_width() * size // PIXEL,
+                                                            body.get_height() * size // PIXEL))
+        return hero_cache[key]
+    sprite = ship_sprite(COLORS[ship["color"]][1])
+    return pygame.transform.scale(sprite, (sprite.get_width() * size // PIXEL, sprite.get_height() * size // PIXEL))
+
+
+def draw_hearts(hearts, y, on_foot):
+    """One little model for every heart you have left."""
+    icon = life_icon(on_foot)
+    for i in range(max(0, hearts)):
+        screen.blit(icon, (10 + i * (icon.get_width() + 2), y))
+
+
+# ---- Auto save ----
+SAVE_FILE = os.path.join(GAME_FOLDER, "void_save.json")
+saved_note = 0  # frames left to show the saving proton
+SAVE_SHOWS = 150
+save_cache = [False, None]  # read the file once, not every frame
+
+
+def save_run(score, next_boss):
+    """Written as each boss battle starts."""
+    global saved_note
+    data = {"score": score, "next_boss": next_boss, "ship": dict(ship),
+            "extra": dict(extra, skills=sorted(extra["skills"]), open=False)}
+    try:
+        with open(SAVE_FILE, "w") as file:
+            json.dump(data, file)
+    except OSError:
+        return False  # could not save: keep playing
+    save_cache[:] = [True, data]
+    saved_note = SAVE_SHOWS
+    return True
+
+
+def draw_proton(x, y, frame):
+    """The saving icon: a glowing proton with sparks circling it as it floats."""
+    y += math.sin(frame / 9) * 5
+    pulse = 1 + math.sin(frame / 5) * 0.08
+    plain["circle"](screen, (120, 45, 80), (x, int(y)), int(19 * pulse))
+    plain["circle"](screen, (255, 80, 120), (x, int(y)), int(14 * pulse))
+    plain["circle"](screen, (255, 190, 205), (x - 4, int(y) - 5), 4)
+    plain["rect"](screen, (255, 255, 255), (x - 7, int(y) - 1, 15, 3))  # the plus of a proton
+    plain["rect"](screen, (255, 255, 255), (x - 1, int(y) - 7, 3, 15))
+    for i, (wide, tall) in enumerate(((31, 12), (12, 31))):  # two orbits, each with a moving spark
+        pygame.draw.ellipse(screen, (110, 200, 255), (x - wide, int(y) - tall, wide * 2, tall * 2), 1)
+        angle = frame / 7 + i * 2.5
+        plain["circle"](screen, (170, 255, 255), (int(x + math.cos(angle) * wide), int(y + math.sin(angle) * tall)), 4)
+
+
+def load_save():
+    """The saved run, or None if there is none or the file is damaged."""
+    if not save_cache[0]:
+        data = None
+        try:
+            with open(SAVE_FILE) as file:
+                data = json.load(file)
+            int(data["score"]), int(data["next_boss"]), set(data["extra"]["skills"])
+            for part, options in (("hull", HULLS), ("color", COLORS), ("engine", ENGINES), ("pilot", PILOTS)):
+                data["ship"][part] %= len(options)
+        except (OSError, ValueError, KeyError, TypeError):
+            data = None
+        save_cache[:] = [True, data]
+    return save_cache[1]
+
+
+SHOW_BUTTONS = False  # change to True to see the in-game and touch buttons again
+SAVE_BUTTON = pygame.Rect(10, 118, 116, 32)
+sleep_requested = False  # set by the Save button
+
+
+def slab(art, color, x, y, wide, tall):
+    """A shaded, outlined box in sprite pixels, lit from the top left."""
+    art.fill(INK, (x, y, wide, tall))
+    art.fill(color, (x + 1, y + 1, wide - 2, tall - 2))
+    art.fill(shade_of(color, 1.3), (x + 1, y + 1, wide - 2, 1))
+    art.fill(shade_of(color, 1.15), (x + 1, y + 1, 1, tall - 2))
+    art.fill(shade_of(color, 0.68), (x + 1, y + tall - 2, wide - 2, 1))
+    art.fill(shade_of(color, 0.76), (x + wide - 2, y + 1, 1, tall - 2))
+
+
+cabin_art = []
+
+
+def paint_cabin():
+    """The parts of the bedroom that never move, one dot for each sprite pixel."""
+    wide, tall = WIDTH // PIXEL, HEIGHT // PIXEL
+    art = pygame.Surface((wide, tall))
+    floor = 157
+    art.fill((52, 46, 92))
+    for x in range(0, wide, 34):  # riveted wall panels
+        slab(art, (60, 54, 104), x, 14, 34, floor - 36)
+        for dx, dy in ((3, 17), (30, 17), (3, floor - 27), (30, floor - 27)):
+            art.fill((150, 140, 200), (x + dx, dy, 1, 1))
+    for x in range(0, wide, 20):  # lower trim
+        slab(art, (84, 72, 132), x, floor - 22, 20, 22)
+        art.fill((48, 40, 84), (x + 5, floor - 16, 10, 2))
+        art.fill((48, 40, 84), (x + 5, floor - 10, 10, 2))
+    slab(art, (96, 100, 140), 0, 0, wide, 9)  # ceiling pipes
+    slab(art, (130, 100, 150), 0, 9, wide, 6)
+    for x in range(12, wide, 46):
+        slab(art, (170, 170, 200), x, 0, 5, 16)
+    steel = (112, 122, 144)  # one smooth sheet of brushed steel
+    for y in range(floor, tall):  # a touch darker towards the front
+        art.fill(shade_of(steel, 1.12 - 0.3 * (y - floor) / (tall - floor)), (0, y, wide, 1))
+    brush = random.Random(8)
+    for _ in range(420):  # short brush strokes
+        x, y = brush.randrange(wide), brush.randrange(floor + 2, tall)
+        art.fill(shade_of(art.get_at((x, y))[:3], brush.choice((0.92, 1.09))), (x, y, brush.randint(4, 14), 1))
+    for left, broad in ((38, 9), (52, 3), (132, 6)):  # slanting reflections
+        for y in range(floor + 1, tall):
+            x = left - (y - floor) // 2
+            for i in range(broad):
+                if 0 <= x + i < wide:
+                    art.fill(shade_of(art.get_at((x + i, y))[:3], 1.16), (x + i, y, 1, 1))
+    art.fill(INK, (0, floor, wide, 1))  # where the floor meets the wall
+    art.fill((196, 208, 230), (0, floor + 1, wide, 1))
+    plain["circle"](art, INK, (58, 63), 33)  # porthole, with bolts
+    plain["circle"](art, (132, 142, 190), (58, 63), 32)
+    plain["circle"](art, (176, 188, 232), (57, 62), 30)
+    plain["circle"](art, (104, 112, 158), (58, 63), 28)
+    plain["circle"](art, INK, (58, 63), 26)
+    plain["circle"](art, (10, 12, 36), (58, 63), 25)
+    for i in range(8):
+        angle = i * math.tau / 8 + 0.4
+        bolt = (round(58 + math.cos(angle) * 30), round(63 + math.sin(angle) * 30))
+        art.fill(INK, (bolt[0] - 1, bolt[1] - 1, 3, 3))
+        art.fill((230, 236, 255), (bolt[0], bolt[1], 1, 1))
+    slab(art, (104, 112, 164), 9, 108, 29, 50)  # locker
+    art.fill(INK, (23, 110, 1, 46))
+    for y in (114, 117, 120):
+        art.fill(INK, (13, y, 7, 1))
+        art.fill(INK, (27, y, 7, 1))
+    slab(art, (255, 210, 90), 19, 132, 3, 6)
+    slab(art, (255, 210, 90), 25, 132, 3, 6)
+    slab(art, (150, 104, 80), 110, 76, 58, 6)  # shelf: books, a plant and a trophy
+    for i, color in enumerate(((235, 80, 100), (90, 190, 255), (255, 200, 70), (130, 220, 140))):
+        slab(art, color, 115 + i * 5, 64 + i % 2 * 2, 5, 12 - i % 2 * 2)
+    slab(art, (210, 120, 80), 141, 69, 9, 7)
+    for dx, dy in ((2, -4), (5, -7), (7, -3), (0, -2), (4, -2)):
+        slab(art, (80, 190, 110), 140 + dx, 68 + dy, 4, 4)
+    slab(art, (255, 214, 90), 155, 66, 7, 6)
+    slab(art, (255, 214, 90), 157, 72, 3, 4)
+    slab(art, (230, 230, 245), 104, 26, 34, 28)  # a poster of a ringed planet
+    art.fill((30, 24, 66), (107, 29, 28, 22))
+    plain["circle"](art, (255, 150, 90), (121, 40), 7)
+    plain["circle"](art, (255, 196, 130), (119, 38), 3)
+    pygame.draw.line(art, (255, 230, 160), (109, 45), (133, 35))
+    slab(art, (120, 100, 170), 183, 100, 4, 57)  # floor lamp
+    slab(art, (120, 100, 170), 178, 154, 14, 5)
+    for i, half in enumerate(range(5, 12)):
+        art.fill((255, 224, 140) if i < 5 else (232, 176, 96), (185 - half, 89 + i * 2, half * 2, 2))
+        art.fill(INK, (184 - half, 89 + i * 2, 1, 2))
+        art.fill(INK, (185 + half, 89 + i * 2, 1, 2))
+    art.fill(INK, (180, 88, 10, 1))
+    art.fill(INK, (174, 103, 22, 1))
+    slab(art, (170, 70, 120), 62, 157, 52, 8)  # rug
+    for x in range(66, 110, 7):
+        art.fill((255, 200, 90), (x, 160, 3, 2))
+    slab(art, (112, 80, 140), 131, 147, 36, 9)  # the bunk, just your size
+    slab(art, (90, 62, 116), 132, 155, 5, 6)
+    slab(art, (90, 62, 116), 161, 155, 5, 6)
+    slab(art, (112, 80, 140), 164, 132, 6, 28)
+    slab(art, (232, 236, 250), 132, 140, 33, 9)
+    slab(art, (255, 255, 255), 153, 136, 12, 7)
+    return art
+
+
+def draw_cabin(t):
+    """Your sleeping quarters: a porthole on the stars, a locker, a shelf, a lamp and a bunk."""
+    if not cabin_art:
+        cabin_art.append(paint_cabin())
+    art = cabin_art[0].copy()
+    for i in range(34):  # stars drifting past the porthole
+        x = 34 + (i * 17 + t // (9 + i % 3 * 3)) % 48
+        y = 39 + (i * 11) % 48
+        if (x - 58) ** 2 + (y - 63) ** 2 < 23 ** 2:
+            art.fill((225, 235, 255) if i % 5 else (255, 220, 140), (x, y, 1 + (i % 7 == 0), 1 + (i % 7 == 0)))
+    screen.blit(pygame.transform.scale(art, (art.get_width() * PIXEL, art.get_height() * PIXEL)), (0, 0))
+
+
+def draw_sleeper():
+    """You, lying down with your head on the pillow."""
+    standing = pygame.Surface((90, 90), pygame.SRCALPHA)
+    draw_explorer(45, 55, (0, 1), standing)
+    standing = standing.subsurface(standing.get_bounding_rect()).copy()
+    lying = pygame.transform.rotate(standing, -90)  # head towards the pillow
+    screen.blit(lying, lying.get_rect(midright=(495, 414)))
+    draw_blanket()
+
+
+def draw_blanket():
+    """Pulled up to your chin, in your ship's color."""
+    color = COLORS[ship["color"]][1]
+    art = pygame.Surface((23, 16), pygame.SRCALPHA)
+    slab(art, color, 0, 0, 23, 16)
+    for x in (6, 12):  # quilting
+        art.fill(shade_of(color, 0.82), (x, 1, 1, 14))
+    art.fill(shade_of(color, 0.82), (1, 8, 17, 1))
+    slab(art, (245, 246, 255), 18, 0, 5, 16)  # the turned-down edge
+    for x, y in ((0, 0), (0, 15), (22, 0), (22, 15)):  # round the corners
+        art.set_at((x, y), (0, 0, 0, 0))
+    screen.blit(pygame.transform.scale(art, (23 * PIXEL, 16 * PIXEL)), (396, 399))
+
+
+def run_sleep(saved):
+    """Walk to the bunk, sleep and wake. No button does anything until it is over.
+    Returns False if the window is closed."""
+    fingers.clear()
+    for t in range(360):  # 6 seconds
+        play_music("calm")
+        # read the events unfiltered, so that nothing (not even settings) can be triggered
+        for event in real_get():
+            if event.type == pygame.QUIT:
+                return False
+        pixelated(lambda: draw_cabin(t))
+        if t < 150:  # walk across the cabin
+            draw_explorer(int(80 + min(1, t / 150) * 280), 462, (1, 0))
+        elif t < 180:  # hop up onto the bunk
+            k = (t - 150) / 30
+            draw_explorer(int(360 + k * 80), int(462 - k * 40 - math.sin(k * math.pi) * 30), (1, 0))
+        else:
+            draw_sleeper()
+            dark = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)  # lights down
+            dark.fill((5, 5, 30, min(130, (t - 180) * 2)))
+            screen.blit(dark, (0, 0))
+            for i in range(3):  # sleepy letters floating up
+                k = ((t - 180) / 100 + i / 3) % 1
+                z = ToonFont(None, int(24 + k * 30)).render("Z", True, (190, 220, 255))
+                z.set_alpha(int(255 * (1 - k)))
+                screen.blit(z, z.get_rect(center=(474 + math.sin(k * 7) * 16 - k * 60, 384 - k * 140)))
+        if t > 200:
+            message_line("Game saved. Sleep well!" if saved else "Could not save", 70)
+        if t > 330:  # wake up
+            fade = pygame.Surface((WIDTH, HEIGHT))
+            fade.set_alpha((t - 330) * 8)
+            screen.blit(fade, (0, 0))
+        pygame.display.flip()
+        clock.tick(60)
+    real_get()  # throw away anything pressed during the last frame
+    fingers.clear()
+    return True
+
+
+def draw_hangar():
+    """The screen where you build your ship."""
+    paint_hangar()
+    lines = [
+        "HANGAR",
+        f"{key_name('1', True)} - Hull: {HULLS[ship['hull']][0]}",
+        f"{key_name('2', True)} - Color: {COLORS[ship['color']][0]}",
+        f"{key_name('3', True)} - Engine: {ENGINES[ship['engine']][0]}",
+        f"{key_name('4', True)} - Character: {PILOTS[ship['pilot']][0]}",
+        "Hearts {}  Speed {}  Reload {}".format(*PILOTS[ship['pilot']][1:4]),
+        f"Special: {SPECIALS[ship['pilot']]}",
+        f"Press {key_name('ENTER', True)} to launch",
+        f"{key_name('ESC')}: settings" if pad_in_use() else "Esc or SET: settings",
+    ]
+    badges = {1: ("1", AQUA), 2: ("2", PINK), 3: ("3", SUN), 4: ("4", PLUM), 7: ("ENTER", MINT), 8: ("ESC", PLUM)}
+    for row, text in enumerate(lines):
+        y = 90 + row * 50
+        if row in badges:
+            key, tint = badges[row]
+            if 1 <= row <= 4:
+                text = text.split(" - ", 1)[1]
+            elif row == 7:
+                text = "Launch"
+            else:
+                text = "Settings"
+            glass_button((70, y - 23, WIDTH - 140, 46), text, tint, icon=button_icon(key, True), lit=row == 7)
+        else:
+            label = (title_font if row == 0 else font).render(text, True, MINT if row == 0 else (255, 255, 255))
+            screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
+    draw_ship(WIDTH // 2 - 80, 540)
+    draw_explorer(WIDTH // 2 + 80, 540, (0, 1))
+    saved = load_save()
+    if saved:
+        glass_button((70, 600, WIDTH - 140, 46), f"Continue: level {level_of(saved['score'])}", SUN,
+                     icon=button_icon("5", True), lit=True)
+
+
+def draw_glitch_bot(x, y):
+    """Enemy drone fighter, nose pointing down, its engine flickering."""
+    if (pygame.time.get_ticks() // 120 + x // 7) % 2:
+        screen.fill((110, 220, 255), (x - 3, y - 21, 6, 6))
+    put(drone_art(), x, y)
+
+
+def draw_radar(blobs, player_x):
+    """A small map: red dots are enemies, including ones not on screen yet."""
+    cx, cy, r = WIDTH - 55, HEIGHT // 2, 45
+    pygame.draw.circle(screen, (10, 35, 25), (cx, cy), r)
+    for size in (r, r // 2):
+        pygame.draw.circle(screen, (60, 160, 100), (cx, cy), size, 1)
+    for blob in blobs:
+        dx = (blob["x"] - WIDTH / 2) / WIDTH * 60
+        dy = (blob["y"] - 200) / HEIGHT * 60
+        if dx * dx + dy * dy < r * r:
+            pygame.draw.circle(screen, (255, 80, 80), (cx + dx, cy + dy), 3)
+    pygame.draw.circle(screen, (170, 255, 170), (cx + (player_x - WIDTH / 2) / WIDTH * 50, cy + 30), 3)
+
+
+# The sky blends from one color to the next every level
+SKIES = [(46, 62, 150), (104, 52, 150), (146, 58, 112), (26, 108, 138)]
+stars = [[random.randrange(WIDTH), random.randrange(HEIGHT), random.randint(1, 3)] for _ in range(60)]
+sky = list(SKIES[0])
+
+
+# ---- Sections of space ----
+def sector_number(score):
+    return score // (POINTS_PER_LEVEL * SECTOR_LEVELS)
+
+
+# ---- Music and sound effects (all made from maths, no files needed) ----
+SOUNDS, TRACKS = {}, {}
+now_playing, wanted, started, turn = None, "calm", 0, {}
+custom_on, song_number, song_name = False, -1, ""
+# name: (how many tunes, lowest note, seconds per note, wave shape, volume, chance of a rest)
+STYLES = {
+    "calm": (3, 220.0, 0.55, "soft", 2500, 0.05),
+    "battle": (5, 146.8, 0.17, "square", 2000, 0.18),
+    "boss": (3, 73.4, 0.13, "square", 3600, 0.05),
+    "survival": (3, 110.0, 0.14, "square", 2600, 0.1),
+    "surface": (3, 392.0, 0.28, "soft", 2400, 0.1),
+    "cave": (3, 98.0, 0.5, "soft", 3000, 0.25),
+}
+
+
+def make_tune(seed, root, pace, shape, volume, rest):
+    """Compose an original 32-note loop. The same seed always gives the same tune."""
+    pick = random.Random(seed)
+    scale = [root * 2 ** (step / 12) for step in (0, 3, 5, 7, 10, 12, 15, 17)]  # minor pentatonic
+    spot, phrase = 0, []
+    for i in range(8):
+        spot = max(0, min(len(scale) - 1, spot + pick.choice([-2, -1, 1, 1, 2, 3])))
+        phrase.append(0 if i and pick.random() < rest else scale[spot])
+    answer = phrase[:4] + [pick.choice(scale) for _ in range(4)]
+    lift = [note * 2 ** (pick.choice([3, 5, 7]) / 12) for note in phrase]
+    return synth(phrase + answer + lift + answer, pace, volume, shape)
+
+
+def synth(notes, length, volume, shape="soft", slide=0.0):
+    """Turn a list of pitches into a sound. 0 means silence."""
+    rate, _, channels = pygame.mixer.get_init()
+    samples = array.array("h")
+    for note in notes:
+        total = int(rate * length)
+        phase = 0.0
+        for i in range(total):
+            phase += note * (1 + slide * i / total) / rate
+            if shape == "square":
+                wave = 0.5 if phase % 1 < 0.5 else -0.5
+            elif shape == "noise":
+                wave = random.uniform(-1, 1)
+            else:
+                wave = math.sin(2 * math.pi * phase)
+            fade = min(1, i / 200) * (1 - i / total)
+            value = int(wave * fade * volume) if note else 0
+            samples.extend([value] * channels)
+    return pygame.mixer.Sound(buffer=samples.tobytes())
+
+
+# twenty more original loops: the game picks one for each level
+LEVEL_SONGS = ["Ion Trail", "Glass Comet", "Night Engine", "Solar Kite", "Deep Signal", "Neon Orbit",
+               "Iron Halo", "Star Ferry", "Quiet Thrust", "Ember Run", "Pulse Garden", "Far Relay",
+               "Cobalt Rush", "Moon Ladder", "Static Bloom", "Drift Parade", "Zero Hour Glide", "Prism Chase",
+               "Long Way Out", "Last Beacon"]
+SCALES = [(0, 3, 5, 7, 10, 12, 15, 17),  # minor pentatonic
+          (0, 2, 4, 7, 9, 12, 14, 16),  # major pentatonic
+          (0, 2, 3, 5, 7, 9, 10, 12),  # dorian
+          (0, 2, 4, 6, 7, 9, 11, 12),  # lydian
+          (0, 2, 3, 5, 7, 8, 11, 12)]  # harmonic minor
+level_tune, tune_level = None, 0
+
+
+def make_level_song(number):
+    """A melody over its own bass line. Each number has its own key, speed, scale and sound."""
+    pick = random.Random(f"level song {number}")
+    root = 110.0 * 2 ** ((number * 5 % 12) / 12)
+    scale = [root * 2 ** (step / 12) for step in SCALES[number % len(SCALES)]]
+    pace = 0.14 + (number * 7 % 20) * 0.008
+    spot = pick.randrange(4)
+
+    def phrase():
+        nonlocal spot
+        notes = []
+        for i in range(8):
+            spot = max(0, min(7, spot + pick.choice([-3, -2, -1, 0, 1, 1, 2, 3])))
+            notes.append(0 if i % 2 and pick.random() < 0.2 else scale[spot] * 2)
+        return notes
+
+    first, second = phrase(), phrase()
+    melody = first + second + first + phrase()
+    bass = []
+    for bar in range(4):
+        low = scale[pick.choice([0, 0, 2, 3, 4])] / 2
+        bass += [low, 0, low, low * 1.5 if number % 3 == 0 else low] * 2
+    shape = "square" if number % 2 else "soft"
+    lead = array.array("h", synth(melody, pace, 1700 if shape == "square" else 2600, shape).get_raw())
+    under = array.array("h", synth(bass, pace, 1500, "soft").get_raw())
+    return pygame.mixer.Sound(buffer=array.array("h", (a + b for a, b in zip(lead, under))).tobytes())
+
+
+def pick_level_song(level):
+    """The game chooses: a random song for each new level, never the same twice running."""
+    global level_tune, tune_level
+    if level != tune_level:
+        tune_level = level
+        level_tune = random.choice([i for i in range(len(LEVEL_SONGS)) if i != level_tune])
+    name = f"level {level_tune}"
+    if name not in TRACKS:  # composed the first time it is needed
+        TRACKS[name] = [make_level_song(level_tune)]
+    return name
+
+
+def make_audio():
+    try:
+        pygame.mixer.quit()
+        pygame.mixer.init(22050, -16, 1, 512)
+        pygame.mixer.set_reserved(1)  # channel 0 is just for music
+        for name, (versions, root, pace, shape, volume, rest) in STYLES.items():
+            TRACKS[name] = [make_tune(f"{name}{i}", root, pace, shape, volume, rest) for i in range(versions)]
+        SOUNDS["laser"] = synth([900], 0.12, 2500, "square", -0.6)
+        SOUNDS["gun"] = synth([500], 0.09, 3000, "square", -0.5)
+        SOUNDS["boom"] = synth([1], 0.22, 4000, "noise")
+        SOUNDS["hurt"] = synth([200], 0.35, 5000, "square", -0.6)
+        SOUNDS["missile"] = synth([180], 0.4, 3500, "square", 1.5)
+        SOUNDS["power"] = synth([523, 659, 784], 0.08, 4000)
+    except pygame.error:
+        print("No sound device found - playing without sound.")
+
+
+def sfx(name):
+    if name in SOUNDS:
+        SOUNDS[name].play()
+
+
+def play_music(name):
+    """Called often. Picks a new tune when the scene changes, or after a while."""
+    global now_playing, wanted, started, custom_on
+    wanted = name
+    if not pygame.mixer.get_init():
+        return
+    if settings["music_source"] == "Folder" and settings["music"]:
+        if custom_on or next_song():
+            return  # your own songs are playing
+    elif custom_on:
+        custom_on = False
+        pygame.mixer.music.stop()
+        now_playing = None
+    now = pygame.time.get_ticks()
+    if name == "battle" and settings["music"]:
+        name = pick_level_song(level_of(globals().get("score", 0)))
+    if name in TRACKS and (name != now_playing or (now - started > 40000 and len(TRACKS[name]) > 1)):
+        turn[name] = turn.get(name, -1) + 1
+        pygame.mixer.Channel(0).play(TRACKS[name][turn[name] % len(TRACKS[name])], loops=-1)
+        now_playing, started = name, now
+
+
+def song_list():
+    """The music files in your folder."""
+    try:
+        folder = settings["music_folder"]
+        return sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                      if f.lower().endswith((".mp3", ".ogg", ".wav", ".flac")))
+    except OSError:
+        return []
+
+
+def next_song():
+    """Play the next file from your folder. Returns False if none will play."""
+    global song_number, song_name, custom_on, now_playing
+    songs = song_list()
+    for _ in songs:  # skip over any file that will not load
+        song_number = (song_number + 1) % len(songs)
+        try:
+            pygame.mixer.music.load(songs[song_number])
+            pygame.mixer.music.play()
+        except pygame.error:
+            continue
+        pygame.mixer.music.set_endevent(SONG_END)
+        pygame.mixer.Channel(0).stop()
+        song_name, custom_on, now_playing = os.path.basename(songs[song_number]), True, None
+        return True
+    song_name, custom_on = "", False
+    return False
+
+
+def type_folder():
+    """Type or edit the folder path. Returns False if the window is closed."""
+    text = settings["music_folder"]
+    pygame.key.start_text_input()
+    real_get()  # throw away the key press that opened this screen
+    small = ToonFont(None, 26)
+    while True:
+        for event in real_get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.TEXTINPUT:
+                text += event.text
+                continue
+            if event.type != pygame.KEYDOWN:
+                event = next(iter(translate([event])), None)  # touch or controller
+                if event is None:
+                    continue
+            if event.key == pygame.K_RETURN:
+                settings["music_folder"] = os.path.expanduser(text.strip()) or DEFAULT_FOLDER
+                return True
+            if event.key == pygame.K_ESCAPE:
+                return True
+            if event.key == pygame.K_BACKSPACE:
+                text = text[:-1]
+        screen.fill((12, 14, 32))
+        parts = [text[i:i + 48] for i in range(0, len(text), 48)] or [""]
+        for row, line in enumerate(["Type your music folder:", ""] + parts
+                                   + ["", "Enter to save, Esc to cancel", "~ means your home folder"]):
+            label = small.render(line, True, (255, 255, 255))
+            screen.blit(label, label.get_rect(center=(WIDTH // 2, 200 + row * 32)))
+        show()
+        clock.tick(30)
+
+
+def save_settings():
+    try:
+        with open(SETTINGS_FILE, "w") as file:
+            json.dump(settings, file)
+    except OSError:
+        pass  # could not save: the choice still works until you quit
+
+
+def music_menu():
+    """Choose between the game's music and your own. Returns False if the window is closed."""
+    global song_number
+    choice = 0
+    while True:
+        for event in menu_events(3):
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == MENU_MOVE:
+                choice = (choice + event.step) % 3
+                continue
+            if event.type != pygame.KEYDOWN:
+                continue
+            key = pygame.K_1 + choice if event.key == MENU_PICK else event.key
+            if key in (pygame.K_ESCAPE, pygame.K_AC_BACK, pygame.K_RETURN):
+                return True
+            if key == pygame.K_1:
+                settings["music_source"] = "Folder" if settings["music_source"] == "Game" else "Game"
+                if settings["music_source"] == "Folder":
+                    try:
+                        os.makedirs(settings["music_folder"], exist_ok=True)
+                    except OSError:
+                        pass  # the screen will show that no songs were found
+                play_music(wanted)
+            elif key == pygame.K_2 and custom_on:
+                next_song()
+            elif key == pygame.K_3:
+                if not type_folder():
+                    return False
+                if custom_on:
+                    pygame.mixer.music.stop()
+                    play_music("off")  # forget the old folder's song
+                    song_number = -1
+                    next_song()
+                elif settings["music_source"] == "Folder":
+                    play_music(wanted)
+            save_settings()
+        screen.fill((12, 14, 32))
+        def write_path(words, y):
+            art = pygame.font.Font(None, 13).render(words, False, (255, 255, 255))
+            art = pygame.transform.scale(art, (art.get_width() * DOT, art.get_height() * DOT))
+            screen.blit(art, art.get_rect(center=(WIDTH // 2, y)))
+
+        small = ToonFont(None, 26)
+        def write(line, y, color=(255, 255, 255), use=font):
+            text = use.render(line, True, color)
+            screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
+        write("MY MUSIC", 80)
+        source = "my folder" if settings["music_source"] == "Folder" else "game tunes"
+        for row, line in enumerate([f"1 - Play: {source}", "2 - Next song", "3 - Change folder (keyboard)"]):
+            number, words = line.split(" - ", 1)
+            glass_button((60, 146 + row * 56, WIDTH - 120, 50), words, (MINT, PINK, SUN)[row],
+                         icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
+                         lit=pad_in_use() and row == choice)
+        folder = settings["music_folder"]
+        write("Folder:", 370, (170, 190, 230), small)
+        for row in range(0, len(folder), 52):
+            write_path(folder[row:row + 52], 398 + row // 52 * 30)
+        count = len(song_list())
+        if not settings["music"]:
+            status = "Music is turned off in Settings"
+        elif custom_on:
+            status = f"Now playing: {song_name[:40]}"
+        else:
+            status = f"{count} songs found" if count else "No songs yet: add mp3, ogg, wav or flac files"
+        write(status, 490, (170, 240, 120), small)
+        write(f"{button_label('B')} - back" if pad_in_use() else "Esc or OK - back", 650, use=small)
+        show()
+        clock.tick(30)
+
+
+# ---- Real night-sky objects ----
+# Star positions are simplified: (name, across 0-1, down 0-1). Lines join star numbers.
+CONSTELLATIONS = [
+    ("Orion", [("Betelgeuse", .25, .1), ("Bellatrix", .75, .15), ("Alnitak", .4, .52), ("Alnilam", .5, .5),
+               ("Mintaka", .6, .48), ("Saiph", .3, .95), ("Rigel", .8, .88)],
+     [(0, 1), (0, 2), (1, 4), (2, 3), (3, 4), (2, 5), (4, 6)]),
+    ("Ursa Major (Big Dipper)", [("Dubhe", .95, .25), ("Merak", .9, .65), ("Phecda", .65, .7), ("Megrez", .62, .42),
+               ("Alioth", .42, .33), ("Mizar", .25, .3), ("Alkaid", .05, .55)],
+     [(0, 1), (1, 2), (2, 3), (3, 0), (3, 4), (4, 5), (5, 6)]),
+    ("Cassiopeia", [("Caph", .95, .3), ("Schedar", .72, .7), ("Gamma Cas", .5, .4), ("Ruchbah", .28, .62), ("Segin", .05, .2)],
+     [(0, 1), (1, 2), (2, 3), (3, 4)]),
+    ("Cygnus", [("Deneb", .5, .05), ("Sadr", .5, .35), ("Albireo", .5, .95), ("Aljanah", .1, .55), ("Fawaris", .9, .18)],
+     [(0, 1), (1, 2), (3, 1), (1, 4)]),
+    ("Lyra", [("Vega", .25, .1), ("Sheliak", .45, .85), ("Sulafat", .75, .9)],
+     [(0, 1), (1, 2), (2, 0)]),
+    ("Crux", [("Gacrux", .5, .05), ("Acrux", .55, .95), ("Mimosa", .1, .45), ("Imai", .85, .35)],
+     [(0, 1), (2, 3)]),
+]
+BRIGHT_STARS = {"Betelgeuse", "Rigel", "Dubhe", "Alkaid", "Schedar", "Caph", "Deneb", "Albireo",
+                "Vega", "Acrux", "Gacrux"}
+PLANETS = [("Mercury", (150, 140, 130), 16), ("Venus", (230, 200, 130), 24), ("Earth", (60, 120, 210), 26),
+           ("Mars", (190, 90, 55), 20), ("Jupiter", (200, 160, 120), 50), ("Saturn", (215, 190, 130), 40),
+           ("Uranus", (140, 210, 215), 32), ("Neptune", (70, 100, 210), 32)]
+GALAXIES = ["Milky Way", "Andromeda", "Triangulum", "Whirlpool", "Pinwheel", "Sombrero"]
+small_font = ToonFont(None, 20)
+
+
+def sky_label(text, x, y, color=(170, 185, 215)):
+    label = small_font.render(text, True, color)
+    screen.blit(label, label.get_rect(center=(x, y)))
+
+
+def shadow_box(area):
+    """A see-through dark panel with a drop shadow, on the pixel grid."""
+    left, top = area.left // 3 * 3, area.top // 3 * 3
+    wide, tall = -(-area.width // 3) * 3, -(-area.height // 3) * 3
+    panel_art = pygame.Surface((wide + 9, tall + 9), pygame.SRCALPHA)
+    panel_art.fill((0, 0, 0, 90), (9, 9, wide, tall))        # the shadow it casts
+    panel_art.fill((12, 8, 34, 165), (0, 0, wide, tall))     # the box
+    for edge in ((3, 0, wide - 6, 3), (3, tall - 3, wide - 6, 3), (0, 3, 3, tall - 6), (wide - 3, 3, 3, tall - 6)):
+        panel_art.fill((150, 140, 210, 210), edge)
+    screen.blit(panel_art, (left, top))
+
+
+def draw_space(score):
+    """Each level shows a new constellation and planet."""
+    number = score // POINTS_PER_LEVEL
+
+    name, stars_in_it, lines = CONSTELLATIONS[number % len(CONSTELLATIONS)]
+    spots = [(82 + sx * 78, 370 + sy * 73) for _, sx, sy in stars_in_it]  # small, in the bottom left corner of the glass
+    area = small_font.render(name.upper(), True, (230, 220, 150)).get_rect(midleft=(34, 348))
+    for (star, _, _), (x, y) in zip(stars_in_it, spots):
+        area.union_ip((x - 8, y - 8, 16, 16))
+        if star in BRIGHT_STARS:
+            area.union_ip(small_font.render(star, True, (170, 185, 215)).get_rect(center=(x, y + 10)))
+    shadow_box(area.inflate(18, 14))
+    for i, j in lines:
+        (ax, ay), (bx, by) = spots[i], spots[j]
+        steps = max(1, int(math.hypot(bx - ax, by - ay) // 7))
+        for n in range(1, steps):  # a dotted line of pixels
+            screen.fill((96, 128, 188), ((ax + (bx - ax) * n / steps) // 3 * 3, (ay + (by - ay) * n / steps) // 3 * 3, 3, 3))
+    for (star, _, _), (x, y) in zip(stars_in_it, spots):
+        draw_star(x, y, 2, (255, 250, 220))
+        if star in BRIGHT_STARS:  # naming every star would be unreadable at this size
+            sky_label(star, x, y + 10)
+    title = small_font.render(name.upper(), True, (230, 220, 150))
+    screen.blit(title, title.get_rect(midleft=(34, 348)))
+
+    planet, color, size = PLANETS[number % len(PLANETS)]
+    draw_planet(planet, 440, 190, size, color)
+    sky_label(planet, 440, 190 + size + 14)
+
+
+def draw_sky(score):
+    """Fade toward the current sky color and drift the stars downward."""
+    target = SKIES[(score // POINTS_PER_LEVEL) % len(SKIES)]
+    for i in range(3):
+        sky[i] += (target[i] - sky[i]) * 0.02
+    space_backdrop([round(c) for c in sky])
+    for star in stars:
+        star[1] = (star[1] + star[2] * 0.4) % HEIGHT  # bigger stars move faster
+        draw_star(star[0], star[1], star[2])
+    draw_space(score)
+
+
+# ---- Wormhole ----
+def new_warp():
+    return {"mode": None,     # None, "enter", "bonus" or "leave"
+            "portal": None,   # [x, y] while a wormhole is on screen
+            "wait": 900,      # frames until the next wormhole (60 = 1 second)
+            "timer": 0, "items": [], "rapid": 0, "spare": 0, "message": ""}
+
+
+WARP_OUT_BUTTON = pygame.Rect(WIDTH - 210, 10, 200, 46)
+
+
+def draw_portal(x, y, size, tick):
+    """The wormhole: a swirl of blue-violet rings around a bright throat."""
+    def paint(art, c):
+        r = size / PIXEL
+        for ring, color in enumerate(((60, 30, 150), (90, 70, 215), (100, 130, 250), (120, 200, 255))):
+            k = 1 - ring * 0.2
+            wobble = math.sin(tick / 8 + ring) * r * 0.05
+            plain["ellipse"](art, color, (c - r * k - wobble, c - r * k * 0.82 + wobble,
+                                          (r * k + wobble) * 2, (r * k * 0.82 - wobble) * 2))
+        dot = max(1, round(r / 24))
+        for arm in range(6):
+            for i in range(20):
+                k = i / 20
+                angle = arm * math.tau / 6 + k * 3 - tick / 12
+                reach = r * (1 - k * 0.8)
+                art.fill((230, 245, 255) if i % 3 == 0 else (170, 180, 255),
+                         (round(c + math.cos(angle) * reach), round(c + math.sin(angle) * reach * 0.82), dot, dot))
+        plain["ellipse"](art, (240, 252, 255), (c - r * 0.2, c - r * 0.16, r * 0.4, r * 0.32))
+
+    pixel_blit(x, y, size * 1.15, paint)
+
+
+def draw_cutscene(t, title):
+    """t counts from 0 to 180 (3 seconds)."""
+    screen.fill((5, 0, 20))
+    center = (WIDTH // 2, HEIGHT // 2)
+    for i in range(14):  # rings rushing toward you
+        radius = (t * 7 + i * 40) % 560
+        offset = math.sin(t / 15 + i) * radius / 12
+        pygame.draw.circle(screen, (80 + i * 12, 60, 220), (center[0] + offset, center[1]), radius + 2, 2)
+    draw_ship(WIDTH // 2, int(HEIGHT - 80 - (HEIGHT / 2 - 80) * t / 180))
+    for text, y in ((title, 90), (f"{key_name('ENTER')} to skip", HEIGHT - 30)):
+        label = font.render(text, True, (255, 255, 255))
+        screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
+
+
+# ---- First-person (cockpit) view ----
+HORIZON = 250
+
+
+def project(x, y, player_x):
+    """Turn a top-down position into (screen x, screen y, size) seen from the cockpit."""
+    distance = max(HEIGHT - 70 - y, -20)
+    k = 200 / (distance + 200)  # far away things are smaller
+    return WIDTH / 2 + (x - player_x) * k * 1.3, HORIZON + 250 * k, k
+
+
+def shape(sx, sy, size, points, color, edge):
+    corners = [(sx + px * size, sy + py * size) for px, py in points]
+    pygame.draw.polygon(screen, color, corners)
+    pygame.draw.polygon(screen, edge, corners, 2)
+
+
+def draw_cockpit():
+    """Show the same battle from the pilot's seat."""
+    far = HEIGHT - 70  # how far ahead your weapons reach
+    if active["V Light"] and not game_over:
+        pygame.draw.polygon(screen, (170, 220, 255), [(150, HEIGHT), (450, HEIGHT), (315, HORIZON), (285, HORIZON)])
+    for i, (lean, time_left) in enumerate(shots):
+        if time_left > 0 and not game_over:
+            end = project(player_x + lean * far, 0, player_x)[:2]
+            path = [end]
+            if beam_target and i == len(shots) // 2:  # both guns meet exactly on the target
+                path.insert(0, project(beam_target[0], beam_target[1], player_x)[:2])
+            for gun in (80, WIDTH - 80):
+                points = [(gun, HEIGHT - 110)] + path
+                pixel_beam(points, (255, 40, 90))
+            if len(path) > 1:
+                pixel_burst(path[0][0], path[0][1], 8 + time_left * 1.5, (255, 90, 120))
+    if warp["portal"] and not game_over:
+        sx, sy, k = project(warp["portal"][0], warp["portal"][1], player_x)
+        draw_portal(sx, sy, max(8, 90 * k), pygame.time.get_ticks() // 16)
+        hint = font.render(f"Press {key_name('UP')} to enter", True, (210, 180, 255))
+        screen.blit(hint, hint.get_rect(center=(sx, min(480, sy + 90 * k + 20))))
+    if rift["spot"] and not game_over:
+        sx, sy, k = project(rift["spot"][0], rift["spot"][1], player_x)
+        draw_void_rift(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
+        hint = ToonFont(None, 22).render(f"Press {key_name('UP')} to enter the void", True, (130, 255, 225))
+        screen.blit(hint, hint.get_rect(center=(WIDTH // 2, min(480, sy + 90 * k + 20))))
+        risk = ToonFont(None, 24).render("Bonus battle - 3 hits ends your run", True, (255, 130, 150))
+        screen.blit(risk, risk.get_rect(center=(WIDTH // 2, min(510, sy + 90 * k + 50))))
+    if hole["spot"] and not game_over:
+        sx, sy, k = project(hole["spot"][0], hole["spot"][1], player_x)
+        draw_dark_hole(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
+        hint = ToonFont(None, 22).render(f"Press {key_name('UP')} to enter the dark hole", True, (200, 160, 255))
+        screen.blit(hint, hint.get_rect(center=(WIDTH // 2, min(480, sy + 90 * k + 20))))
+        risk = ToonFont(None, 24).render("Harder planet round - bonus loot", True, (255, 210, 120))
+        screen.blit(risk, risk.get_rect(center=(WIDTH // 2, min(510, sy + 90 * k + 50))))
+    if boss:
+        sx, sy, k = project(boss["x"], boss["y"], player_x)
+        art = boss["art"]
+        size = (max(8, int(art.get_width() * 4.6 * k)), max(8, int(art.get_height() * 4.6 * k)))
+        screen.blit(pygame.transform.scale(art, size), pygame.Rect((0, 0), size).move(sx - size[0] // 2, sy - size[1] // 2))
+        pygame.draw.rect(screen, (80, 30, 30), (130, 128, 280, 12))
+        pygame.draw.rect(screen, (255, 70, 90), (130, 128, max(0, 280 * boss["health"] / boss["max"]), 12))
+        label = ToonFont(None, 24).render(boss["name"], True, boss["color"])
+        screen.blit(label, label.get_rect(center=(270, 154)))
+    else:
+        for blob in sorted(blobs, key=lambda b: b["y"]):  # nearest drawn last
+            if blob["y"] > 0:
+                sx, sy, k = project(blob["x"], blob["y"], player_x)
+                put(drone_art(), sx, sy - 4 * k, k * 2.1)
+    if active["N Clone"]:
+        clone_x = WIDTH - player_x
+        sx, sy, k = project(clone_x, HEIGHT - 170, player_x)
+        twin = ship_sprite((70, 170, 255))
+        twin = pygame.transform.scale(twin, (max(1, int(twin.get_width() * k)), max(1, int(twin.get_height() * k))))
+        screen.blit(twin, twin.get_rect(center=(sx, sy)))
+        for lean, time_left in shots:
+            if time_left > 0 and not game_over:
+                end = project(clone_x + lean * far, 0, player_x)[:2]
+                pixel_beam([(sx, sy), end], (60, 180, 255), 9)
+    for x, y, vx, vy in missiles:
+        sx, sy, k = project(x, y, player_x)
+        draw_rocket(sx, sy, vx, vy, max(0.35, k * 1.3))
+    if active["C Shield"]:
+        draw_cockpit_aura()  # before the frame, so the glass and dashboard sit in front of it
+    draw_cockpit_frame()
+
+
+BLOCK = DOT  # how chunky the pixels are
+late_labels = []  # lettering drawn after the pixels, so it stays easy to read
+
+
+def pixelated(draw):
+    """Run a drawing function, then redraw what it made as big square pixels."""
+    global screen
+    real, layer = screen, pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    screen = layer
+    try:
+        draw()
+    finally:
+        screen = real
+    small = pygame.transform.scale(layer, (WIDTH // BLOCK, HEIGHT // BLOCK))
+    screen.blit(pygame.transform.scale(small, (small.get_width() * BLOCK, small.get_height() * BLOCK)), (0, 0))
+
+
+def draw_cockpit_frame():
+    late_labels.clear()
+    draw_cockpit_parts()
+    for words, size, color, where in late_labels:
+        label = ToonFont(None, size).render(words, True, color)
+        screen.blit(label, label.get_rect(center=where))
+
+
+def draw_cockpit_parts():
+    """Cockpit and hands, painted small and blown up like the characters: outlined and shaded."""
+    trim = COLORS[ship["color"]][1]  # your ship color
+    art = pygame.Surface((WIDTH // PIXEL, HEIGHT // PIXEL + 1), pygame.SRCALPHA)
+    steel = (62, 68, 94)
+    for near, far, inward in ((8, 3, 1), (WIDTH - 8, WIDTH - 3, -1)):  # canopy struts and corner braces
+        panel(art, [(far - 12 * inward, 0), (far + 9 * inward, 0), (near + 9 * inward, 594), (near - 12 * inward, 594)], steel)
+        line(art, shade_of(trim, 0.6), (far + 9 * inward, 20), (near + 9 * inward, 588), 6)
+        line(art, trim, (far + 6 * inward, 20), (near + 6 * inward, 588), 3)
+        panel(art, [(far, 0), (far + 76 * inward, 0), (far + 62 * inward, 18), (far + 18 * inward, 62), (far, 76)], steel)
+        for dx, dy in ((18, 10), (44, 8), (12, 34), (10, 56)):
+            rivet(art, far + dx * inward, dy)
+        for y in range(110, 560, 75):
+            rivet(art, far + (near - far) * y / 590, y)
+    panel(art, [(60, -3), (WIDTH - 60, -3), (WIDTH - 72, 12), (72, 12)], steel)
+    line(art, trim, (76, 10), (WIDTH - 76, 10), 3)
+    draw_console(art, trim)
+    draw_yoke(art, trim)
+    screen.blit(pygame.transform.scale(art, (art.get_width() * PIXEL, art.get_height() * PIXEL)), (0, 0))
+
+
+GLOW = (90, 215, 255)
+
+
+def small(point):
+    return (round(point[0] / PIXEL), round(point[1] / PIXEL))
+
+
+def line(art, color, start, end, width):
+    pygame.draw.line(art, color, small(start), small(end), max(1, round(width / PIXEL)))
+
+
+def panel(art, corners, color):
+    """A metal plate: lit along its top and left edges, shadowed below, with a dark outline."""
+    points = [small(p) for p in corners]
+    plain["polygon"](art, color, points)
+    mx = sum(x for x, _ in points) / len(points)
+    my = sum(y for _, y in points) / len(points)
+    for first, second in zip(points, points[1:] + points[:1]):
+        dx, dy = (first[0] + second[0]) / 2 - mx, (first[1] + second[1]) / 2 - my
+        inset = [(x + (1 if x < mx else -1), y + (1 if y < my else -1)) for x, y in (first, second)]
+        pygame.draw.line(art, shade_of(color, 1.35 if dx + dy * 2 < 0 else 0.62), inset[0], inset[1])
+    plain["polygon"](art, INK, points, 1)
+
+
+def rivet(art, x, y):
+    spot = small((x, y))
+    art.fill(INK, (spot[0] - 1, spot[1] - 1, 3, 3))
+    art.fill((190, 196, 226), (spot[0] - 1, spot[1] - 1, 2, 2))
+
+
+def button(art, x, y, radius, color):
+    """A domed button in a dark socket."""
+    spot, r = small((x, y)), max(2, round(radius / PIXEL))
+    plain["circle"](art, INK, spot, r + 1)
+    plain["circle"](art, shade_of(color, 0.6), spot, r)
+    plain["circle"](art, color, (spot[0] - 1, spot[1] - 1), max(1, r - 1))
+    art.fill((255, 255, 255), (spot[0] - r // 2 - 1, spot[1] - r // 2 - 1, 2 if r > 3 else 1, 1))
+
+
+def monitor(art, corners, t):
+    """A dark glass screen in a bevelled bezel, with scan lines and a glint."""
+    mx = sum(x for x, _ in corners) / len(corners)
+    my = sum(y for _, y in corners) / len(corners)
+    panel(art, [(x + (7 if x > mx else -7), y + (6 if y > my else -6)) for x, y in corners], (86, 94, 130))
+    points = [small(p) for p in corners]
+    plain["polygon"](art, (8, 26, 48), points)
+    left, right = min(x for x, _ in corners), max(x for x, _ in corners)
+    top, bottom = min(y for _, y in corners), max(y for _, y in corners)
+    for y in range(top + 6, bottom - 3, 9):
+        line(art, (14, 44, 72), (left + 15, y), (right - 15, y), 3)
+    sweep = top + 4 + (t // 3) % max(1, bottom - top - 8)
+    line(art, (30, 90, 130), (left + 12, sweep), (right - 12, sweep), 3)
+    plain["polygon"](art, GLOW, points, 1)
+    line(art, (190, 240, 255), (left + 18, top + 5), (left + 40, top + 5), 3)
+
+
+def draw_console(art, trim):
+    """The instrument panel: three screens and a light for each ability."""
+    t = pygame.time.get_ticks() // 16
+    body = [(0, 588), (50, 564), (200, 537), (400, 537), (550, 564), (WIDTH, 588)]
+    panel(art, [(0, HEIGHT)] + body + [(WIDTH, HEIGHT)], (48, 52, 80))
+    for first, second in zip(body, body[1:]):  # padded lip with a trim stripe
+        line(art, INK, (first[0], first[1] + 3), (second[0], second[1] + 3), 15)
+        line(art, (92, 100, 140), (first[0], first[1]), (second[0], second[1]), 9)
+        line(art, shade_of(trim, 0.65), (first[0], first[1] + 9), (second[0], second[1] + 9), 3)
+        line(art, shade_of(trim, 1.4), (first[0], first[1] - 2), (second[0], second[1] - 2), 3)
+    for x in (16, 70, 196, 404, 530, 584):
+        rivet(art, x, 690)
+
+    monitor(art, [(236, 547), (364, 547), (382, 567), (372, 612), (228, 612), (218, 567)], t)
+    for radius in (27, 18):
+        plain["circle"](art, (50, 140, 190), small((300, 579)), radius // PIXEL, 1)
+    for i in range(12):
+        angle = i * math.tau / 12 + t / 90
+        line(art, GLOW, (300 + math.cos(angle) * 21, 579 + math.sin(angle) * 21),
+             (300 + math.cos(angle) * 27, 579 + math.sin(angle) * 27), 3)
+    line(art, (255, 160, 70), (300, 579), (300 + velocity * 3, 561), 4)
+
+    monitor(art, [(80, 567), (188, 559), (199, 580), (190, 620), (64, 624), (59, 587)], t)
+    for i in range(8):  # engine bars, built from lit segments
+        high = 12 + int(18 * abs(math.sin(t / 14 + i * 0.8)))
+        color = GLOW if i % 3 else (255, 160, 70)
+        for level in range(0, high, 6):
+            spot = small((80 + i * 13, 609 - level))
+            art.fill(color, (spot[0], spot[1], 3, 1))
+    monitor(art, [(412, 559), (520, 567), (541, 587), (536, 624), (410, 620), (401, 580)], t)
+    for radius in (24, 15, 6):
+        plain["circle"](art, (50, 140, 190), small((472, 592)), radius // PIXEL, 1)
+    line(art, GLOW, (472, 592), (472 + math.cos(t / 20) * 24, 592 + math.sin(t / 20) * 24), 3)
+    for i, color in enumerate(((255, 160, 70), (230, 240, 255), (90, 170, 250))):
+        for x in (38, 562):
+            button(art, x, 594 + i * 13, 6, color if (t // 30 + i) % 3 else (70, 80, 112))
+
+    for x in (96, 504):  # a shelf under the ability buttons
+        panel(art, [(x - 68, 622), (x + 68, 622), (x + 72, 678), (x - 72, 678)], (38, 42, 66))
+    # ability buttons: green is ready, yellow is on, grey is recharging
+    for i, name in enumerate(ABILITIES):
+        x = 52 + i * 44 if i < 3 else 460 + (i - 3) * 44
+        lit = (255, 225, 80) if active[name] else (96, 102, 130) if cooldown[name] else (90, 240, 170)
+        button(art, x, 640, 14, lit)
+        late_labels.append((name[0], 20, (255, 255, 255), (x, 664)))
+
+
+GLOVE = [  # a left hand wrapped round the grip
+    "....llll.......", "...lmmmmm......", "..llmmmmllll...", ".llmmmmlmmmmm..", ".lmmmmmkkkkkkd.",
+    ".lmmmmmlmmmmmmd", ".lmmmmmkkkkkkkd", ".lmmmmmlmmmmmmd", ".lmmmmmkkkkkkd.", ".lmmmmmlmmmmmd.",
+    "..dmmmmmkkkkd..", "..ddmmmmmddd...", "..kgggggggk....", "..ceeeeeeeec...", "..cccccccccc...",
+]
+
+
+def glove_art(color):
+    def make():
+        art = pixel_sprite(GLOVE, tones(color, g=(200, 206, 232), c=(46, 62, 118), e=(88, 116, 196)))
+        return pygame.transform.scale(art, (art.get_width() // PIXEL, art.get_height() // PIXEL))
+    return cached(("glove", tuple(color)), make)
+
+
+def draw_yoke(art, trim):
+    """The steering wheel, and your gloved hands on it. It leans as you steer."""
+    lean = max(-0.5, min(0.5, velocity * 0.07))
+    hub = pygame.math.Vector2(300, 638)
+
+    def at(x, y):
+        return hub + pygame.math.Vector2(x, y).rotate_rad(lean) * 0.86
+
+    panel(art, [(268, HEIGHT), (283, 640), (317, 640), (332, HEIGHT)], (40, 44, 68))  # column
+    rim = [at(*p) for p in ((-96, -58), (-108, -10), (-92, 34), (-45, 52), (45, 52), (92, 34), (108, -10), (96, -58))]
+    for width, color, lift in ((24, INK, 0), (18, (58, 64, 92), 0), (6, (116, 126, 170), 4)):
+        for first, second in zip(rim, rim[1:]):
+            line(art, color, (first.x - lift / 2, first.y - lift), (second.x - lift / 2, second.y - lift), width)
+        for point in rim:
+            plain["circle"](art, color, small((point.x - lift / 2, point.y - lift)), max(1, width // 6))
+    for end in ((-102, -8), (102, -8), (0, 50)):  # spokes
+        line(art, INK, hub, at(*end), 27)
+        line(art, (78, 86, 122), hub, at(*end), 20)
+        line(art, (140, 150, 194), hub + (0, -7), at(*end) + (0, -7), 3)
+        line(art, GLOW, at(end[0] * 0.42, end[1] * 0.42), at(end[0] * 0.74, end[1] * 0.74), 4)
+    for x in (-62, -42, 42, 62):  # thumb buttons
+        spot = at(x, -14)
+        button(art, spot.x, spot.y, 9, (255, 160, 70) if abs(x) > 50 else GLOW)
+    centre = small(hub)
+    for radius, color in ((12, INK), (11, (92, 100, 140)), (10, trim), (8, INK), (7, (16, 46, 74))):
+        plain["circle"](art, color, centre, radius)
+    for line_of_text, drop in (("MY", -8), ("COCK", 8)):  # the lettering on the wheel
+        late_labels.append((line_of_text, 19, (220, 250, 255), (hub.x, hub.y + drop)))
+
+    color = PILOTS[ship["pilot"]][4]
+    for side in (-1, 1):
+        grip = at(side * 103, -28)
+        elbow = pygame.math.Vector2(300 + side * 140, HEIGHT + 55)
+        wrist = grip + (elbow - grip).normalize() * 24
+        across = (elbow - grip).normalize().rotate(90)
+        panel(art, [wrist + across * 18, elbow + across * 40, elbow - across * 40, wrist - across * 18], (46, 64, 122))
+        for k in (0.3, 0.55):  # creases in the sleeve
+            fold = wrist.lerp(elbow, k)
+            line(art, (30, 40, 84), fold + across * (14 + 16 * k), fold - across * (6 * k), 4)
+        hand = glove_art(color)
+        if side > 0:
+            hand = pygame.transform.flip(hand, True, False)
+        hand = pygame.transform.rotate(hand, -round(math.degrees(lean) / 6) * 6)
+        art.blit(hand, hand.get_rect(center=small((grip.x, grip.y + 6))))
+
+
+# ---- Extra lives and skill tree ----
+LIFE_EVERY = 55  # points needed for each extra life
+# Three branches of three skills. Buy them from the top down.
+TREE = {
+    "LASERS": ["Quick trigger", "Boss breaker", "Wide beam"],
+    "ABILITIES": ["Fast recharge", "Long duration", "Extra missiles"],
+    "SURVIVAL": ["Bonus life", "Slower drones", "Life every 40"],
+    # page 2
+    "CLONE": ["Quick clone", "Longer clone", "Clone missiles"],
+    "ON FOOT": ["Extra heart", "Swift boots", "Fast blaster"],
+    "POWER": ["Heavy missiles", "Bright light", "Treasure sense"],
+    # page 3: your explorer on foot
+    "SPECIAL": ["Stronger special", "Quick special", "Special heals"],
+    "DASH": ["Quick dash", "Long dash", "Dash strike"],
+    "HEALING": ["Quick heal", "Big heal", "Second wind"],
+}
+
+
+def new_extra():
+    return {"lives": 0, "next_life": LIFE_EVERY, "credits": 0, "points": 0, "skills": set(), "open": False, "page": 0,
+            "artifacts": 0}
+
+
+def points_left(score):
+    """One skill point for each level gained, minus the ones spent."""
+    return score // POINTS_PER_LEVEL + extra["points"] - len(extra["skills"])
+
+
+def buy(number, score):
+    """Skills are numbered 1-9: 1-3 lasers, 4-6 abilities, 7-9 survival."""
+    needs_previous = (number - 1) % 3 != 0
+    if number in extra["skills"] or points_left(score) < 1:
+        return
+    if needs_previous and number - 1 not in extra["skills"]:
+        return
+    extra["skills"].add(number)
+    if number == 7:
+        extra["lives"] += 1
+
+
+def draw_tree(score):
+    screen.fill((10, 15, 35))
+    title = font.render(f"SKILL TREE - points: {points_left(score)}", True, (255, 230, 80))
+    screen.blit(title, title.get_rect(center=(WIDTH // 2, 60)))
+    first = extra["page"] * 9
+    number = first + 1
+    for column, (branch, skills) in enumerate(list(TREE.items())[extra["page"] * 3:][:3]):
+        x = 100 + column * 200
+        label = font.render(branch, True, (255, 255, 255))
+        screen.blit(label, label.get_rect(center=(x, 140)))
+        for row, name in enumerate(skills):
+            y = 220 + row * 130
+            owned = number in extra["skills"]
+            unlocked = row == 0 or number - 1 in extra["skills"]
+            color = (110, 230, 170) if owned else (255, 255, 255) if unlocked else (90, 90, 110)
+            if row:
+                pygame.draw.line(screen, color, (x, y - 90), (x, y - 40), 3)
+            glass_button((x - 92, y - 40, 184, 80), "", MINT if owned else AQUA if unlocked else (100, 90, 130),
+                         lit=owned or (bool(pads) and number - first - 1 == tree_cursor))
+            small = ToonFont(None, 26).render(name, True, color)
+            screen.blit(small, small.get_rect(center=(x, y + 16)))
+            if not pad_in_use() or number - first - 1 == tree_cursor:
+                badge = button_icon("ENTER") if pad_in_use() else f"key:{number - first}"
+                glass_button((x - 22, y - 34, 44, 32), "", AQUA, icon=badge)
+            if pads and number - first - 1 == tree_cursor:  # controller cursor
+                pygame.draw.rect(screen, (255, 230, 80), (x - 98, y - 46, 196, 92), 3, border_radius=12)
+            number += 1
+    hint = font.render(f"Page {extra['page'] + 1}/3   {key_name('TAB')}: next page   "
+                       f"{button_label('B') if pad_in_use() else 'T'}: back", True, (200, 200, 230))
+    screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 50)))
+
+
+# ---- On foot ----
+# our own pixel characters, facing right. Letters pick a color; "." is empty.
+# m main, d main in shadow, l main highlight, s skin, v visor, w white, k dark, g metal, r red, b boots
+PIXEL_HEROES = [
+    [  # Nova: a ranger with a swept helmet and a star badge
+        ".....rr.......", "....rlm.......", "...mmmmmm.....", "..mllmmmmm....", "..mlmvvvvvv...",
+        "..mmmvwvvvv...", "..dmmmsssss...", "...ddsssss....", "....kkkkk.....", "...mllmmmd....",
+        "..smmmwmmdg...", "..smmwwwmdgg..", "...dmmwmmd....", "....ddddd....."],
+    [  # Boulder: a wide guard in heavy armour
+        "....mmmmmm....", "...mllmmmmm...", "...mlvvvvvm...", "...mmvwwvvm...", "...dmmmmmmd...",
+        ".gggkkkkkkggg.", "glllmmmmmmllmg", "glmmmmrrmmmmdg", "gmmmmrrrrmmmdg", ".ssmmmrrmmdss.",
+        ".sskkkkkkkkss.", "...mmmmmmmd...", "...ddddddd....", "..............."],
+    [  # Pip: a small hooded scout with a scarf
+        "......m.......", ".....mmm......", "....mlmmm.....", "...mllmmmm....", "...mlssssm....",
+        "...msskwskm...", "...dmsssssm...", "....rrrrrr....", "..rrrmmmmr....", ".rr.mlmmmd....",
+        "....smmmmds...", "....kkkkkk....", "....dmmmmd....", ".............."],
+    [  # Bolt: a round-headed robot
+        "......r.......", "......g.......", "...gggggg.....", "..gwwggggg....", "..gwkkkkkkk...",
+        "..gggkvvkvk...", "..ggggggggg...", "....kkkkk.....", "...mllmmmm....", "..gmmwvwmdg...",
+        "..gmmvvvmdgg..", "...mmmmmmd....", "....kddkk.....", ".............."],
+]
+LEGS = [["....mm..mm....", "....dd..dd....", "....bbb.bbb..."],   # standing
+        [".....mmmm.....", "...dd....mm...", "..bbb.....bbb."]]   # striding
+PIXEL = 3
+hero_cache = {}
+
+
+def shade_of(color, k):
+    """k below 1 darkens a color, above 1 mixes it toward white."""
+    return tuple(int(c * k) if k <= 1 else int(c + (255 - c) * (k - 1)) for c in color)
+
+
+def pixel_sprite(rows, colors):
+    """Turn a letter grid into a picture with a thick dark outline."""
+    wide = max(len(row) for row in rows)
+    art = pygame.Surface((wide + 2, len(rows) + 2), pygame.SRCALPHA)
+    for y, row in enumerate(rows):
+        for x, letter in enumerate(row):
+            if letter != ".":
+                art.set_at((x + 1, y + 1), colors[letter])
+    solid = pygame.mask.from_surface(art)
+    for x in range(art.get_width()):
+        for y in range(art.get_height()):
+            if not solid.get_at((x, y)) and any(
+                    0 <= x + dx < art.get_width() and 0 <= y + dy < art.get_height() and solid.get_at((x + dx, y + dy))
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                art.set_at((x, y), INK)
+    return pygame.transform.scale(art, (art.get_width() * PIXEL, art.get_height() * PIXEL))
+
+
+# ---- World art: the same letter grids, outlines and three-tone shading as the characters ----
+art_cache = {}
+DRONE = [".d...........d.", "dmd...ggg...dmd", "dmmd.gmmmg.dmmd", "dllmmmlllmmmlld", ".dlmmwwmwwmmld.",
+         "..dmmwkmkwmmd..", "...dmmmmmmmd...", "....dmmymmd....", ".....dmymd.....", "......dmd......",
+         ".......d......."]
+ALIENS = [  # one crystal creature for each row of the swarm
+    ["....lm.....", "...llmm....", "..llmmmm...", ".lwkmmwkm..", ".lwwmmwwmd.", "llmmmmmmmdd", ".lmkkkkmmd.",
+     "..lmmmmdd..", "...lmmdd...", "..d..d..d.."],
+    ["l.........d", "ll.......dd", ".llmmmmmmd.", ".lmmmmmmmd.", "lmwkmmmwkmd", "lmwwmmmwwmd", ".mmmmkmmmd.",
+     "..dmmmmmd..", "..d.ddd.d..", ".d.......d."],
+    [".....l.....", "....lmd....", "..llmmmdd..", ".lmmmmmmmd.", "lmmwkmwkmmd", "lmmwwmwwmmd", "dmmmmmmmmmd",
+     ".dmmkkkmmd.", "..ddmmmdd..", "....ddd...."],
+    ["..lllllmm..", ".llmmmmmmd.", "llmmmmmmmmd", "lwwkmmmwwkd", "lwwwmmmwwwd", "mmmmmmmmmmd", ".dmmmmmmmd.",
+     ".md.mmd.dm.", "md..md..dmd"],
+]
+WASP = ["....a...a....", ".....a.a.....", "....mmmmm....", "...mwkmkwm...", "...mmmmmmm...", "....kkkkk....",
+        "...lmmmmmd...", "...kkkkkkk...", "...lmmmmmd...", "....kkkkk....", ".....mmd.....", "......k......"]
+WINGS = [["ll.........ll", "lvvl.....lvvl", ".lvvl...lvvl.", "..lvvl.lvvl..", "...lvl.lvl..."],
+         [".............", ".............", "lll.......lll", "lvvvll.llvvvl", ".llvvl.lvvll."]]
+ROCKET = [".w.", "wwd", "lmd", "lmd", "lmd", "kmk", "rmr", "r.r", ".y."]
+
+
+def tones(color, **extra):
+    colors = {"m": color, "l": shade_of(color, 1.5), "d": shade_of(color, 0.6), "w": (255, 255, 255),
+              "k": (52, 36, 70)}
+    colors.update(extra)
+    return colors
+
+
+def cached(key, make):
+    if key not in art_cache:
+        if len(art_cache) > 500:
+            art_cache.clear()
+        art_cache[key] = make()
+    return art_cache[key]
+
+
+def put(art, x, y, scale=1):
+    if scale != 1:
+        art = pygame.transform.scale(art, (max(1, round(art.get_width() * scale)),
+                                           max(1, round(art.get_height() * scale))))
+    screen.blit(art, art.get_rect(center=(int(x), int(y))))
+
+
+def drone_art():
+    return cached("drone", lambda: pixel_sprite(DRONE, tones((232, 74, 100), g=(176, 182, 204), y=(255, 220, 90))))
+
+
+def orb_art(radius, color, kind=""):
+    """A shaded ball, lit from the top left. radius is in art pixels."""
+    def make():
+        size = radius * 2 + 3
+        art = pygame.Surface((size, size), pygame.SRCALPHA)
+        dice = random.Random(radius * 31 + sum(color))
+        spots = [(dice.uniform(-0.6, 0.6), dice.uniform(-0.6, 0.6), dice.uniform(0.12, 0.3)) for _ in range(6)]
+        for y in range(size):
+            for x in range(size):
+                dx, dy = (x - radius - 1) / (radius + 0.4), (y - radius - 1) / (radius + 0.4)
+                if dx * dx + dy * dy > 1:
+                    continue
+                base = color
+                if kind == "bands" and int((dy + 1 + math.sin(dx * 4) * 0.05) * 5) % 2:
+                    base = shade_of(color, 0.76)
+                if kind == "rock" and any(math.hypot(dx - sx, dy - sy) < r for sx, sy, r in spots):
+                    base = shade_of(color, 0.78)
+                if kind == "land" and any(math.hypot(dx - sx, dy - sy) < r * 1.5 for sx, sy, r in spots):
+                    base = (90, 190, 100)
+                light = math.hypot(dx + 0.4, dy + 0.4) + ((x + y) % 2) * 0.09  # dithered edges
+                k = 1.45 if light < 0.35 else 1.0 if light < 0.95 else 0.7 if light < 1.35 else 0.48
+                art.set_at((x, y), shade_of(base, k))
+        solid = pygame.mask.from_surface(art)
+        for x in range(size):
+            for y in range(size):
+                if not solid.get_at((x, y)) and any(
+                        0 <= x + a < size and 0 <= y + b < size and solid.get_at((x + a, y + b))
+                        for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                    art.set_at((x, y), INK)
+        return pygame.transform.scale(art, (size * PIXEL, size * PIXEL))
+    return cached(("orb", radius, tuple(color), kind), make)
+
+
+def draw_orb(x, y, size, color, kind=""):
+    """size is the radius on screen."""
+    put(orb_art(max(1, round(size / PIXEL)), color, kind), x, y)
+
+
+def draw_planet(name, x, y, size, color):
+    radius = max(3, round(size / PIXEL))
+
+    def ring(front):
+        def paint(art, c):
+            for i in range(160):
+                angle = i * math.tau / 160
+                if (math.sin(angle) > 0) != front:
+                    continue
+                for reach, shade in ((1.9, 0.75), (1.75, 1.2), (1.6, 1.0)):
+                    art.fill(shade_of((214, 190, 140), shade),
+                             (round(c + math.cos(angle) * radius * reach), round(c + math.sin(angle) * radius * reach * 0.3), 2, 2))
+        pixel_blit(x, y, size * 2.1, paint)
+
+    if name == "Saturn":
+        ring(False)
+    kind = ("bands" if name in ("Jupiter", "Saturn", "Neptune", "Uranus") else
+            "land" if name == "Earth" else "rock")
+    draw_orb(x, y, size, color, kind)
+    if name == "Saturn":
+        ring(True)
+
+
+def draw_star(x, y, size, tint=(225, 225, 255)):
+    """Square pixel stars: a dot, a little cross, or a twinkling sparkle."""
+    x, y = int(x) // PIXEL * PIXEL, int(y) // PIXEL * PIXEL
+    if size <= 1:
+        screen.fill(shade_of(tint, 0.6), (x, y, 3, 3))
+        return
+    long = 3
+    if size >= 3:
+        long = 6 if (pygame.time.get_ticks() // 300 + x) % 4 else 3
+        tint = (255, 240, 170)
+    edge = shade_of(tint, 0.55)
+    screen.fill(edge, (x - long, y, long * 2 + 3, 3))
+    screen.fill(edge, (x, y - long, 3, long * 2 + 3))
+    screen.fill(tint, (x, y, 3, 3))
+
+
+def nebula():
+    """Dithered gas clouds that brighten whatever sky color is behind them."""
+    def make():
+        dice = random.Random(12)
+        wide, tall = WIDTH // PIXEL, HEIGHT // PIXEL + 1
+        clouds = [(dice.uniform(0, wide), dice.uniform(0, tall), dice.uniform(25, 60),
+                   dice.choice([(30, 12, 44), (8, 28, 40), (40, 8, 30)])) for _ in range(9)]
+        art = pygame.Surface((wide, tall))
+        for y in range(tall):
+            for x in range(wide):
+                total = [0, 0, 0]
+                for cx, cy, r, color in clouds:
+                    d = math.hypot(x - cx, (y - cy) * 1.7) / r
+                    if d < 1:
+                        step = int((1 - d) * 3 + ((x + y) % 2) * 0.5)  # bands with checkered edges
+                        total = [total[i] + color[i] * step // 3 for i in range(3)]
+                art.set_at((x, y), [min(255, c) for c in total])
+        return pygame.transform.scale(art, (wide * PIXEL, tall * PIXEL))
+    return cached("nebula", make)
+
+
+def space_backdrop(color):
+    screen.fill(color)
+    screen.blit(nebula(), (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+
+
+def pixel_beam(points, color, width=12):
+    """A laser with a dark edge, a colored body and a white-hot middle."""
+    for wide, paint in ((width, shade_of(color, 0.45)), (width - 4, color), (3, (255, 240, 245))):
+        pygame.draw.lines(screen, paint, False, points, max(3, wide))
+
+
+def pixel_burst(x, y, size, color):
+    """A square-edged fireball: rings of blocks, white in the middle."""
+    reach = max(PIXEL, size)
+
+    def paint(art, c):
+        r = reach / PIXEL
+        for k, shade in ((1.0, shade_of(color, 0.7)), (0.75, color), (0.5, (255, 220, 110)), (0.25, (255, 252, 225))):
+            points = [(c + math.cos(i * math.tau / 16) * r * k * (1 if i % 2 == 0 else 0.7),
+                       c + math.sin(i * math.tau / 16) * r * k * (1 if i % 2 == 0 else 0.7)) for i in range(16)]
+            plain["polygon"](art, shade, points)
+
+    pixel_blit(x, y, reach * 1.1, paint)
+
+
+def draw_rocket(x, y, vx, vy, scale=1.0):
+    art = cached("rocket", lambda: pixel_sprite(ROCKET, tones((190, 196, 220), r=(235, 64, 80), y=(255, 200, 70))))
+    turn = round(math.degrees(math.atan2(vx, -vy)) / 15) * 15
+    put(cached(("rocket", turn), lambda: pygame.transform.rotate(art, -turn)), x, y, scale)
+
+
+def paint_hangar():
+    """The bay behind the hangar menu: riveted wall panels, lamps and a lit landing deck."""
+    def make():
+        art = pygame.Surface((WIDTH // PIXEL, HEIGHT // PIXEL + 1))
+        art.fill((40, 30, 80))
+        for row in range(0, 160, 32):
+            for col in range(0, 200, 40):
+                slab(art, (58, 44, 108), col, row, 40, 32)
+                for dx, dy in ((3, 3), (35, 3), (3, 27), (35, 27)):
+                    art.fill((140, 126, 196), (col + dx, row + dy, 2, 2))
+        for x in (8, 186):
+            slab(art, (86, 90, 128), x, 0, 7, 196)
+            for y in range(12, 190, 24):
+                slab(art, (120, 235, 255) if y % 48 == 12 else (255, 190, 90), x + 1, y, 5, 8)
+        slab(art, (92, 98, 134), 0, 196, 200, 38)
+        for x in range(0, 200, 12):  # warning stripes along the deck's edge
+            plain["polygon"](art, (255, 205, 70), [(x, 197), (x + 6, 197), (x + 2, 202), (x - 4, 202)])
+        for x in (73, 127):
+            plain["ellipse"](art, INK, (x - 24, 188, 48, 14))
+            plain["ellipse"](art, (120, 235, 255), (x - 22, 189, 44, 11))
+            plain["ellipse"](art, (60, 70, 120), (x - 18, 191, 36, 7))
+        return pygame.transform.scale(art, (art.get_width() * PIXEL, art.get_height() * PIXEL))
+    screen.blit(cached("hangar", make), (0, 0))
+
+
+def draw_explorer(x, y, facing, surface=None):
+    """Draw your character. (x, y) is the middle of the body."""
+    pilot = ship["pilot"]
+    step = (int(x + y) // 14) % 2  # the legs move as you walk
+    key = (pilot, step, facing[0] < 0)
+    if key not in hero_cache:
+        main = PILOTS[pilot][4]
+        colors = {"m": main, "d": shade_of(main, 0.62), "l": shade_of(main, 1.5), "s": (250, 196, 150),
+                  "v": (90, 225, 255), "w": (255, 255, 255), "k": (52, 36, 70), "g": (170, 176, 196),
+                  "r": (235, 64, 80), "b": (96, 58, 54)}
+        rows = [row[:14] for row in PIXEL_HEROES[pilot]]
+        rows = [row for row in rows if row.strip(".")] + LEGS[step]
+        sprite = pixel_sprite(rows, colors)
+        hero_cache[key] = pygame.transform.flip(sprite, facing[0] < 0, False)
+    sprite = hero_cache[key]
+    (surface or screen).blit(sprite, sprite.get_rect(midbottom=(x, y + 20)))
+
+
+BUG = [".k.........k.", "..k.......k..", "...mmmmmmm...", "..mllmmmmmm..", ".mllmmmmmmmm.",
+       ".mwwmmmmmwwm.", ".mwkmmmmmkwm.", "..mmmmmmmmm..", "..dkkwkwkkd..", ".dd.dd.dd.dd."]
+bug_cache = []
+
+
+def draw_bug(x, y):
+    """The crawling creatures, centred on (x, y)."""
+    if not bug_cache:
+        body = (190, 80, 205)
+        bug_cache.append(pixel_sprite(BUG, {"m": body, "d": shade_of(body, 0.6), "l": shade_of(body, 1.45),
+                                            "w": (255, 255, 255), "k": (52, 36, 70)}))
+        bug_cache.append(pygame.transform.flip(bug_cache[0], True, False))
+    sprite = bug_cache[(pygame.time.get_ticks() // 220) % 2]
+    screen.blit(sprite, sprite.get_rect(center=(x, y - 1)))
+
+
+def draw_aura(x, y, radius):
+    """A soft, breathing energy glow with wisps rising off it."""
+    t = pygame.time.get_ticks() / 1000
+    reach = int(radius * 1.7)
+    glow = pygame.Surface((reach * 2, reach * 2), pygame.SRCALPHA)
+    breathe = 1 + math.sin(t * 5) * 0.07
+    for i in range(9, 0, -1):  # many faint circles make a soft edge
+        plain["circle"](glow, (90, 210, 255, 13), (reach, reach), radius * breathe * (0.6 + i * 0.09))
+    for i in range(14):  # flickering tongues of light
+        angle = i * math.tau / 14 + t * 0.9
+        length = radius * (1.25 + 0.3 * math.sin(t * 9 + i * 2.3))
+        points = [(reach + math.cos(angle + side) * radius * 0.82, reach + math.sin(angle + side) * radius * 0.82)
+                  for side in (-0.16, 0.16)]
+        points.insert(1, (reach + math.cos(angle) * length, reach + math.sin(angle) * length - radius * 0.2))
+        plain["polygon"](glow, (130, 230, 255, 70), points)
+    for i in range(10):  # sparks drifting upward
+        rise = (t * 0.7 + i * 0.137) % 1
+        spot = (reach + math.sin(i * 2.4 + t) * radius * 0.9, reach + radius * (0.8 - rise * 2))
+        plain["circle"](glow, (220, 250, 255, int(230 * (1 - rise))), spot, max(1, radius / 16))
+    fade = pygame.Surface(glow.get_size(), pygame.SRCALPHA)  # thin out below the middle
+    for row in range(reach * 2):
+        keep = 255 if row <= reach else max(0, int(255 * (1 - (row - reach) / (radius * 0.6))))
+        plain["rect"](fade, (255, 255, 255, keep), (0, row, reach * 2, 1))
+    glow.blit(fade, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    screen.blit(glow, (x - reach, y - reach))
+
+
+shield_strip = []
+SHIELD_DEPTH = HEIGHT * 5 // 100  # the shield covers the top 5% of the glass
+
+
+def draw_cockpit_aura():
+    """A thin band of energy outside the glass, along the top edge."""
+    t = pygame.time.get_ticks() / 1000
+
+    def edge(x):  # a gentle curve, deepest in the middle
+        return SHIELD_DEPTH - 10 * ((x - WIDTH / 2) / (WIDTH / 2)) ** 2
+
+    if not shield_strip:
+        art = pygame.Surface((WIDTH, SHIELD_DEPTH + 2), pygame.SRCALPHA)
+        for x in range(WIDTH):
+            for y in range(int(edge(x))):  # brightest at the lower edge
+                art.set_at((x, y), (90, 210, 255, int(60 + 140 * (y / edge(x)) ** 2)))
+            art.set_at((x, int(edge(x))), (215, 250, 255, 240))
+            art.set_at((x, int(edge(x)) - 1), (215, 250, 255, 240))
+        shield_strip.append(art)
+    shield_strip[0].set_alpha(int(205 + 50 * math.sin(t * 5)))
+    screen.blit(shield_strip[0], (0, 0))
+    for i in range(14):  # glints running along the strip
+        x = (i * 47 + t * 60) % WIDTH
+        y = edge(x) * (0.35 + 0.35 * ((i * 0.31) % 1))
+        plain["polygon"](screen, (225, 252, 255), [(x - 2, y), (x, y - 6), (x + 2, y), (x, y + 6)])
+
+
+def corner_line(text, y):
+    """A smaller message in the top right, clear of your hearts."""
+    label = ToonFont(None, 28).render(text, True, (255, 255, 255))
+    screen.blit(label, label.get_rect(topright=(WIDTH - 10, y)))
+
+
+def message_line(text, y):
+    label = font.render(text, True, (255, 255, 255))
+    screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
+
+
+def landing_cutscene(planet, ground):
+    """Land, open the hatch, step out. Returns False if the window is closed."""
+    for t in range(210):
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+                return True
+        space_backdrop((12, 10, 30))
+        for star in stars:
+            draw_star(star[0], star[1] * 0.75, star[2])
+        for x in range(0, WIDTH, 48):
+            screen.blit(block(ground, 16, 12, x, crust=shade_of(ground, 1.6)), (x, 547))
+            for y in range(583, HEIGHT, 36):
+                screen.blit(block(shade_of(ground, 0.75), 16, 12, x + y), (x, y))
+        height = min(490, 80 + t * 4)
+        draw_ship(WIDTH // 2, height)
+        if t > 130:
+            draw_explorer(WIDTH // 2 + min(90, t - 130), 535, (1, 0))
+        message_line(f"Landing on {planet}..." if t < 105 else f"Welcome to {planet}", 120)
+        message_line(f"{key_name('ENTER')} to skip", HEIGHT - 30)
+        pygame.display.flip()
+        clock.tick(60)
+    return True
+
+
+CAVE_LENGTH = 3180  # how long the side-scrolling cavern is
+BOSS_ROOM = 780     # how wide the boss room at the end is
+WARDEN_HEALTH = 14  # shots needed to beat the cavern boss
+
+
+# ---- Explorer abilities (on foot) ----
+# Z = your character's special, X = dash, C = heal
+SPECIALS = ["Star burst", "Stone guard", "Time freeze", "Chain zap"]  # same order as PILOTS
+
+
+def new_powers(hearts):
+    return {"Z": 0, "X": 0, "C": 0, "guard": 0, "freeze": 0, "dash": 0, "flash": 0,
+            "max": hearts, "revived": False}
+
+
+def use_power(p, key, hearts, here, enemies, spot):
+    """Use an ability if it is ready. spot(enemy) gives that enemy's (x, y). Returns your hearts."""
+    skills, pilot = extra["skills"], ship["pilot"]
+    if key == pygame.K_z and p["Z"] == 0:
+        p["Z"] = 420 if 20 in skills else 600
+        strong = 19 in skills
+        if pilot == 0:    # Nova: destroy everything close by
+            reach = 200 if strong else 130
+            enemies[:] = [e for e in enemies if math.dist(here, spot(e)) > reach]
+            p["flash"] = 20
+        elif pilot == 1:  # Boulder: cannot be hurt for a while
+            p["guard"] = 360 if strong else 240
+        elif pilot == 2:  # Pip: enemies stand still
+            p["freeze"] = 300 if strong else 180
+        else:             # Bolt: zap the nearest enemies
+            for enemy in sorted(enemies, key=lambda e: math.dist(here, spot(e)))[:5 if strong else 3]:
+                enemies.remove(enemy)
+        if 21 in skills:
+            hearts = min(p["max"], hearts + 1)
+        sfx("power")
+    elif key == pygame.K_x and p["X"] == 0:
+        p["X"] = 60 if 22 in skills else 120
+        p["dash"] = 16 if 23 in skills else 10
+        sfx("missile")
+    elif key == pygame.K_c and p["C"] == 0 and hearts < p["max"]:
+        p["C"] = 600 if 25 in skills else 1200
+        hearts = min(p["max"], hearts + (2 if 26 in skills else 1))
+        sfx("power")
+    return hearts
+
+
+def tick_powers(p, hearts, safe, here, enemies, spot):
+    """Run once per frame. Returns (hearts, safe)."""
+    for name in ("Z", "X", "C", "guard", "freeze", "dash", "flash"):
+        p[name] = max(0, p[name] - 1)
+    if p["dash"] and 24 in extra["skills"]:  # dash strike
+        enemies[:] = [e for e in enemies if math.dist(here, spot(e)) > 34]
+    if p["dash"] or p["guard"]:
+        safe = max(safe, 2)
+    if hearts <= 0 and 27 in extra["skills"] and not p["revived"]:  # second wind
+        hearts, safe, p["revived"] = 1, 120, True
+    return hearts, safe
+
+
+def draw_powers(p, x, y):
+    """Effects around the explorer, plus the ready/recharging list."""
+    if p["flash"]:
+        pygame.draw.circle(screen, (255, 230, 120), (x, y), (200 if 19 in extra["skills"] else 130) * (21 - p["flash"]) // 20, 5)
+    if p["guard"]:
+        draw_aura(x, y - 4, 34)
+    if not SHOW_BUTTONS:
+        return
+    for row, (key, name) in enumerate((("Z", SPECIALS[ship["pilot"]]), ("X", "Dash"), ("C", "Heal"))):
+        status = f"{p[key] // 60 + 1}s" if p[key] else "ready"
+        glass_button((10, 112 + row * 29, 200, 27), f"{name}: {status}", (110, 100, 140) if p[key] else MINT,
+                     icon=button_icon(key), size=21)
+    if side_scrolling:
+        jump = "key:JUMP" if touch_mode() and not pad_in_use() else "key:J" if not pad_in_use() else button_icon("UP")
+        glass_button((10, 112 + 3 * 29, 120, 30), "jump", AQUA, icon=jump, size=23)
+
+
+# ---- Pixel-art scenery for the planets ----
+scene_cache = {}
+
+
+def block(color, wide, tall, seed, crust=None):
+    """A chunky stone block, wide x tall in pixel-art squares, lit from the top left."""
+    key = ("block", tuple(color), wide, tall, seed, crust and tuple(crust))
+    if key not in scene_cache:
+        dice = random.Random(seed)
+        art = pygame.Surface((wide, tall))
+        art.fill(color)
+        for _ in range(wide * tall // 9):  # speckles and pits
+            x, y, k = dice.randrange(wide), dice.randrange(tall), dice.choice((0.75, 0.86, 1.15))
+            art.fill(shade_of(color, k), (x, y, dice.choice((1, 2)), 1))
+        art.fill(shade_of(color, 1.3), (1, 1, wide - 2, 1))
+        art.fill(shade_of(color, 1.18), (1, 1, 1, tall - 2))
+        art.fill(shade_of(color, 0.65), (1, tall - 2, wide - 2, 1))
+        art.fill(shade_of(color, 0.72), (wide - 2, 1, 1, tall - 2))
+        pygame.draw.rect(art, INK, art.get_rect(), 1)
+        if crust:  # a bright, uneven top layer you can stand on
+            art.fill(crust, (0, 0, wide, 2))
+            art.fill(shade_of(crust, 1.45), (0, 0, wide, 1))
+            for x in range(1, wide - 1, 3):
+                art.fill(crust, (x, 2, 1, dice.randrange(1, 3)))
+            art.fill(INK, (0, 0, 1, tall))
+        scene_cache[key] = pygame.transform.scale(art, (wide * PIXEL, tall * PIXEL))
+    return scene_cache[key]
+
+
+def spike(color, wide, tall, down):
+    """A stepped pixel stalactite (down) or stalagmite."""
+    key = ("spike", tuple(color), wide, tall, down)
+    if key not in scene_cache:
+        rows = []
+        for row in range(tall):
+            half = max(1, round(wide / 2 * (1 - row / tall)))
+            left = wide // 2 - half
+            line = ["."] * wide
+            for x in range(left, min(wide, left + half * 2)):
+                line[x] = "l" if x < left + half * 0.6 else "d" if x > left + half * 1.4 else "m"
+            rows.append("".join(line))
+        art = pixel_sprite(rows, {"m": color, "l": shade_of(color, 1.25), "d": shade_of(color, 0.65)})
+        scene_cache[key] = art if down else pygame.transform.flip(art, False, True)
+    return scene_cache[key]
+
+
+GEM = ["...l...", "..llm..", "..llm..", ".llmmd.", ".llmmd.", "..lmd..", "..lmd..", "...d..."]
+
+
+def crystal_prop(color):
+    key = ("gem", tuple(color))
+    if key not in scene_cache:
+        scene_cache[key] = pixel_sprite(GEM, {"m": color, "l": shade_of(color, 1.6), "d": shade_of(color, 0.6)})
+    return scene_cache[key]
+
+
+CHEST = ["...kkkkkkkkkk...", "..kwwwwwwwwwwk..", ".kyyyyyyyyyyyyk.", ".kyooooooooooyk.", ".kkkkkkggkkkkkk.",
+         ".kbbbbgwwgbbbbk.", ".kyooogkkgoooyk.", ".kyoooooooooyyk.", ".kyoooooooooyyk.", ".kkkkkkkkkkkkkk."]
+OPEN_CHEST = ["..kyyyyyyyyyyk..", "..kooooooooook..", "..kkkkkkkkkkkk..", "................", ".kkkkkkkkkkkkkk.",
+              ".kwywywwywywywk.", ".kyooooooooooyk.", ".kyoooooooooyyk.", ".kyoooooooooyyk.", ".kkkkkkkkkkkkkk."]
+
+
+def draw_chest(rect, opened=False):
+    key = ("chest", opened)
+    if key not in scene_cache:
+        scene_cache[key] = pixel_sprite(OPEN_CHEST if opened else CHEST, {
+            "k": (52, 36, 70), "y": (240, 178, 50), "o": (160, 88, 48), "b": (105, 58, 42),
+            "w": (255, 236, 150), "g": (185, 190, 205)})
+    art = scene_cache[key]
+    screen.blit(art, art.get_rect(midbottom=(rect.centerx, rect.bottom + 3)))
+
+
+def boulder(color):
+    """A rock that fills a 60 x 45 space."""
+    key = ("boulder", tuple(color))
+    if key not in scene_cache:
+        dice = random.Random(7)
+        rows = []
+        for y in range(13):
+            line = ""
+            for x in range(18):
+                inside = ((x - 8.5) / 9) ** 2 + ((y - 7) / 7) ** 2 <= 1.08 + dice.random() * 0.08
+                light = (x - 8.5) / 9 + (y - 7) / 7 + dice.random() * 0.35
+                line += "." if not inside else "l" if light < -0.6 else "d" if light > 0.55 else "m"
+            rows.append(line)
+        art = pixel_sprite(rows, {"m": color, "l": shade_of(color, 1.35), "d": shade_of(color, 0.62)})
+        scene_cache[key] = art
+    return scene_cache[key]
+
+
+def surface_ground(color):
+    """The whole top-down floor, drawn once per planet."""
+    key = ("ground", tuple(color))
+    if key not in scene_cache:
+        dice = random.Random(sum(color))
+        art = pygame.Surface((WIDTH // PIXEL, HEIGHT // PIXEL + 1))
+        art.fill(color)
+        wide, tall = art.get_size()
+        for _ in range(520):  # soil patches
+            art.fill(shade_of(color, dice.choice((0.9, 0.94, 1.07))),
+                     (dice.randrange(wide), dice.randrange(tall), dice.randrange(2, 8), dice.randrange(1, 4)))
+        for _ in range(16):  # craters
+            x, y, r = dice.randrange(wide), dice.randrange(tall), dice.randrange(4, 10)
+            plain["ellipse"](art, shade_of(color, 1.28), (x - r, y - r * 0.6, r * 2, r * 1.2))
+            plain["ellipse"](art, shade_of(color, 0.6), (x - r + 1, y - r * 0.6 + 1, r * 2 - 2, r * 1.2 - 2))
+            plain["ellipse"](art, shade_of(color, 0.76), (x - r + 2, y - r * 0.6 + 3, r * 2 - 4, r * 1.2 - 5))
+        for _ in range(130):  # pebbles
+            x, y = dice.randrange(wide), dice.randrange(tall)
+            art.fill(INK, (x, y + 1, 3, 2))
+            art.fill(shade_of(color, 1.35), (x, y, 3, 2))
+        art = pygame.transform.scale(art, (wide * PIXEL, tall * PIXEL))
+        cliff = shade_of(color, 0.62)
+        for y in range(0, HEIGHT, 48):  # cliff walls down both sides
+            art.blit(block(cliff, 5, 16, y), (-3, y))
+            art.blit(block(cliff, 5, 16, y + 1), (WIDTH - 12, y))
+        pad = (90, 96, 120)  # your landing pad
+        for i in range(3):
+            art.blit(block(pad, 12, 8, i, crust=(255, 205, 70)), (WIDTH // 2 - 54 + i * 36, 662))
+        scene_cache[key] = art
+    return scene_cache[key]
+
+
+def cave_sky(color):
+    """Bands of color behind the cave, darker toward the top."""
+    key = ("sky", tuple(color))
+    if key not in scene_cache:
+        art = pygame.Surface((WIDTH, HEIGHT))
+        for i in range(14):
+            mix = 0.07 + i * 0.022
+            art.fill([int(INK[c] * (1 - mix) + color[c] * mix) for c in range(3)], (0, i * 51, WIDTH, 51))
+        scene_cache[key] = art
+    return scene_cache[key]
+
+
+def draw_cave(cam, floor, color, rock, pits, ledges):
+    screen.blit(cave_sky(color), (0, 0))
+    far = shade_of(rock, 0.45)
+    for i in range(40):  # far spires drift slowly, which gives depth
+        x = i * 130 - cam // 4
+        if -90 < x < WIDTH:
+            art = spike(far, 22, 40 + (i * 37) % 55, False)
+            screen.blit(art, art.get_rect(midbottom=(x + 30, floor)))
+    mid = shade_of(rock, 0.6)
+    for i in range(20):  # nearer brick pillars with glowing crystals
+        x = i * 290 - cam // 2
+        if -70 < x < WIDTH:
+            height = 150 + (i * 83) % 210
+            for y in range(floor - 36, floor - height, -36):
+                screen.blit(block(mid, 18, 12, i + y), (x, y))
+            gem = crystal_prop(shade_of(color, 1.15) if i % 2 else (90, 225, 255))
+            screen.blit(gem, gem.get_rect(midbottom=(x + 27, floor - height + 40)))
+    for i in range(0, CAVE_LENGTH, 48):  # ceiling
+        x = i - cam
+        if -60 < x < WIDTH:
+            art = spike(rock, 16, 10 + (i // 48 * 7) % 17, True)
+            screen.blit(art, (x, 12))
+            screen.blit(block(rock, 16, 8, i), (x, 0))
+    for i in range(0, CAVE_LENGTH + 48, 48):  # ground
+        x = i - cam
+        if -48 < x < WIDTH:
+            screen.blit(block(rock, 16, 10, i, crust=color), (x, floor))
+            screen.blit(block(shade_of(rock, 0.75), 16, 10, i + 3), (x, floor + 30))
+    for pit in pits:
+        hole = pit.move(-cam, 0)
+        plain["rect"](screen, (12, 4, 22), hole)
+        for i in range(4):  # a warm glow far below
+            plain["rect"](screen, (45 + i * 40, 8 + i * 14, 30), (hole.x, HEIGHT - 32 + i * 8, hole.width, 8))
+        for side in (hole.left - 3, hole.right):
+            plain["rect"](screen, INK, (side, floor, 3, HEIGHT - floor))
+    for ledge in ledges:
+        x = ledge.left - cam
+        if -ledge.width < x < WIDTH:
+            screen.set_clip((x, ledge.top, ledge.width, 24))
+            for i in range(0, ledge.width, 45):
+                screen.blit(block(shade_of(rock, 1.15), 15, 8, ledge.left + i, crust=color), (x + i, ledge.top))
+            screen.set_clip(None)
+            plain["rect"](screen, INK, (x, ledge.top, ledge.width, 24), 3)
+
+
+WARDEN = [  # the cavern boss, facing right
+    ".....c.......c.......c..........", "....ccc.....ccc.....ccc.........", "....ccc.....ccc.....ccc.........",
+    "...ccccc...ccccc...ccccc........", "......mmmmmmmmmmmmmm............", "....mmlllllllllmmmmmmm..........",
+    "...mlllmmmmmmmmmmmmmmmm..nnnn...", "..mllmmmmmkmmmmmkmmmmmm.nnnnnnn.", "..mlmmmmmmkmmmmmkmmmmmmnnwwnnwwn",
+    "..mmmmmmmmkmmmmmkmmmmmmnnwknnwkn", "..dmmmmmmmkmmmmmkmmmmmmnnnnnnnnn", "..ddmmmmmmkmmmmmkmmmmmdnnnnnnnn.",
+    "...dddddddddddddddddddd..kwkwk..", "....dddddddddddddddddd..........", "....gg...gg......gg...gg........",
+    "...gg...gg........gg...gg.......", "..ggg..ggg........ggg..ggg......",
+]
+
+
+def draw_warden(x, feet, facing, color, hurt):
+    """The cavern boss: a huge armoured crystal beetle."""
+    key = ("warden", tuple(color), facing < 0, bool(hurt))
+    if key not in scene_cache:
+        shell = (150, 70, 170)
+        colors = {"c": color, "m": shell, "l": shade_of(shell, 1.4), "d": shade_of(shell, 0.62), "n": (112, 54, 138),
+                  "k": (52, 36, 70), "w": (255, 255, 255), "g": (200, 170, 225)}
+        if hurt:
+            colors = {letter: (255, 255, 255) for letter in colors}
+        scene_cache[key] = pygame.transform.flip(pixel_sprite(WARDEN, colors), facing < 0, False)
+    art = scene_cache[key]
+    screen.blit(art, art.get_rect(midbottom=(x, feet + 4)))
+
+
+def pixel_shot(x, y, color, size=10):
+    """A square pixel bullet with a white centre."""
+    plain["rect"](screen, INK, (x - size // 2 - 2, y - size // 2 - 2, size + 4, size + 4))
+    plain["rect"](screen, color, (x - size // 2, y - size // 2, size, size))
+    plain["rect"](screen, (255, 255, 255), (x - size // 4, y - size // 4, size // 2, size // 2))
+
+
+def pixel_gun(x, y, facing):
+    """The blaster, pointing the way you face."""
+    dx, dy = facing
+    for i, color in enumerate(((170, 176, 196), (170, 176, 196), (90, 225, 255))):
+        spot = (x + dx * (15 + i * 6), y + dy * (15 + i * 6))
+        plain["rect"](screen, INK, (spot[0] - 5, spot[1] - 5, 10, 10))
+        plain["rect"](screen, color, (spot[0] - 3, spot[1] - 3, 6, 6))
+
+
+def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
+    """Side-scroller: run right, jump and shoot. Returns the prize, or None if closed."""
+    rock = tuple(c // 2 for c in color)
+    floor = 640
+    pits = [pygame.Rect(left, floor, 130, 60) for left in (620, 1320, 2150)]
+    ledges = [pygame.Rect(x, y, 170, 16) for x, y in (
+        (330, 540), (790, 540), (980, 440), (1180, 350), (1520, 530),
+        (1750, 430), (1960, 340), (2340, 540), (2530, 450))]
+    # each crawler is [x, height of its feet, left end, right end, direction]
+    crawlers = [[(left + right) // 2, top, left, right, random.choice([-1, 1])] for top, left, right in
+                [(floor, 400, 600), (floor, 780, 1150), (440, 980, 1150), (floor, 1480, 1900),
+                 (340, 1960, 2130), (floor, 2320, 2600), (floor, 2650, 2850)]]
+    if dark:  # the dark hole's version: more crawlers
+        crawlers += [[(left + right) // 2 + 40, top, left, right, random.choice([-1, 1])] for top, left, right in
+                     [(floor, 780, 1150), (floor, 1480, 1900), (540, 2340, 2510), (floor, 2320, 2600)]]
+    warden_full = WARDEN_HEALTH * 8 // 5 if dark else WARDEN_HEALTH
+    chest = pygame.Rect(CAVE_LENGTH - 110, floor - 36, 50, 36)
+    parked_x = 60
+    arena = CAVE_LENGTH - BOSS_ROOM  # where the boss room starts
+    boss = {"x": CAVE_LENGTH - 120.0, "feet": float(floor), "fall": 0.0, "facing": -1,
+            "health": warden_full, "hurt": 0}
+    orbs, fighting, t = [], False, 0  # orbs are the boss's shots: [x, y, x speed, y speed]
+    x, feet, fall, facing, grounded = 140, floor, 0.0, 1, True
+    safe_x, reload, safe, left_ship = x, 0, 60, False
+    powers = new_powers(hearts)
+
+    def spot(c):
+        return (c[0], c[1] - 11)
+
+    bullets = []
+    while True:
+        play_music("cave")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+            if event.type == pygame.KEYDOWN:
+                if event.key == JUMP and grounded:
+                    fall = -12.0
+                if event.key == pygame.K_SPACE and reload == 0:
+                    bullets.append([x + facing * 24, feet - 18, facing * 11, 45])  # last number: range
+                    reload = fire_gap
+                    sfx("gun")
+                before = powers["Z"]
+                hearts = use_power(powers, event.key, hearts, (x, feet - 18), crawlers, spot)
+                if fighting and powers["Z"] > before:  # your special also hurts the boss
+                    boss["health"] -= 4
+
+        keys = pygame.key.get_pressed()
+        step = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
+        if step:
+            facing = step
+            x = max(20, min(CAVE_LENGTH - 20, x + step * speed))
+        if powers["dash"]:
+            x = max(20, min(CAVE_LENGTH - 20, x + facing * 12))
+
+        if fighting:
+            x = max(arena + 20, x)  # the door shuts behind you
+        elif x > arena + 90 and boss["health"] > 0:
+            fighting = True
+            crawlers[:] = [c for c in crawlers if c[0] < arena]
+            sfx("hurt")
+        old_feet = feet
+        fall = min(12, fall + 0.6)
+        feet += fall
+        grounded = False
+        over_pit = any(pit.left + 8 < x < pit.right - 8 for pit in pits)
+        surfaces = [(r.top, r.left - 8, r.right + 8) for r in ledges]
+        if not over_pit:
+            surfaces.append((floor, 0, CAVE_LENGTH))
+        for top, left, right in surfaces:
+            if fall >= 0 and old_feet <= top <= feet and left < x < right:
+                feet, fall, grounded = top, 0.0, True
+        if grounded and feet == floor and not any(pit.left - 40 < x < pit.right + 40 for pit in pits):
+            safe_x = x  # where you come back after a fall
+        if feet > HEIGHT + 40:
+            hearts, safe = hearts - 1, 75
+            x, feet, fall = safe_x, floor, 0.0
+            sfx("hurt")
+
+        reload, safe = max(0, reload - 1), max(0, safe - 1)
+        for bullet in bullets[:]:
+            bullet[0] += bullet[2]
+            bullet[3] -= 1
+            hit = next((c for c in crawlers if math.hypot(c[0] - bullet[0], c[1] - 11 - bullet[1]) < 24), None)
+            if hit:
+                crawlers.remove(hit)
+                sfx("boom")
+            if hit or bullet[3] <= 0:
+                bullets.remove(bullet)
+        for c in crawlers:
+            c[0] += c[4] * (0 if powers["freeze"] else 2.2 if dark else 1.2)
+            if not c[2] + 15 < c[0] < c[3] - 15:
+                c[4] *= -1
+            if safe == 0 and not powers["freeze"] and math.hypot(c[0] - x, (c[1] - 11) - (feet - 18)) < 26:
+                hearts, safe = hearts - 1, 75
+                sfx("hurt")
+
+        hearts, safe = tick_powers(powers, hearts, safe, (x, feet - 18), crawlers, spot)
+        t += 1
+        if fighting:
+            boss["hurt"] = max(0, boss["hurt"] - 1)
+            for bullet in bullets[:]:
+                if abs(bullet[0] - boss["x"]) < 50 and boss["feet"] - 95 < bullet[1] < boss["feet"]:
+                    bullets.remove(bullet)
+                    boss["health"] -= 1
+                    boss["hurt"] = 5
+                    sfx("boom")
+            if not powers["freeze"]:
+                boss["facing"] = 1 if x > boss["x"] else -1
+                boss["x"] = max(arena + 60, min(CAVE_LENGTH - 60, boss["x"] + boss["facing"] * 1.5))
+                if t % 150 == 0 and boss["feet"] == floor:
+                    boss["fall"] = -13.0  # leap
+                boss["fall"] += 0.6
+                boss["feet"] = min(floor, boss["feet"] + boss["fall"])
+                if t % (50 if dark else 80) == 0:  # spit an orb at you
+                    start = (boss["x"] + boss["facing"] * 50, boss["feet"] - 40)
+                    dist = math.hypot(x - start[0], feet - 18 - start[1]) or 1
+                    orbs.append([start[0], start[1], (x - start[0]) / dist * 4.5, (feet - 18 - start[1]) / dist * 4.5])
+                if safe == 0 and abs(x - boss["x"]) < 52 and abs(feet - boss["feet"]) < 55:
+                    hearts, safe = hearts - 1, 75
+                    sfx("hurt")
+            for orb in orbs[:]:
+                orb[0] += orb[2]
+                orb[1] += orb[3]
+                if safe == 0 and math.hypot(orb[0] - x, orb[1] - (feet - 18)) < 20:
+                    orbs.remove(orb)
+                    hearts, safe = hearts - 1, 75
+                    sfx("hurt")
+                elif not (arena < orb[0] < CAVE_LENGTH and 0 < orb[1] < HEIGHT):
+                    orbs.remove(orb)
+            if boss["health"] <= 0:
+                fighting, boss["health"] = False, 0
+                orbs.clear()
+                sfx("power")
+        if boss["health"] <= 0 and chest.colliderect((x - 14, feet - 36, 28, 36)):  # you beat it
+            sfx("power")
+            return 2 if 18 in extra["skills"] and not dark else 1
+        if x > parked_x + 80:
+            left_ship = True
+        if hearts <= 0 and dark:
+            return 0  # three hits: no bonus, but your run goes on
+        if hearts <= 0 and extra["lives"]:  # spend an extra life and carry on
+            extra["lives"] -= 1
+            hearts, safe = powers["max"], 150
+            sfx("power")
+        at_ship = left_ship and abs(x - parked_x) < 35 and feet == floor
+        if hearts <= 0 or (at_ship and boss["health"] <= 0):  # no takeoff until the boss is beaten
+            return 0
+
+        # the camera follows you, and stays inside the boss room once the door has shut
+        cam = int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2)))
+        draw_cave(cam, floor, color, rock, pits, ledges)
+        if boss["health"] <= 0:
+            draw_chest(chest.move(-cam, 0))
+        else:
+            draw_warden(int(boss["x"] - cam), int(boss["feet"]), boss["facing"], color, boss["hurt"])
+        for ox, oy, _, _ in orbs:
+            pixel_shot(ox - cam, oy, (255, 90, 160), 14)
+        draw_ship(parked_x - cam, floor - 28)
+        for cx, top, _, _, _ in crawlers:
+            draw_bug(cx - cam, top - 11)
+        for bx, by, _, _ in bullets:
+            pixel_shot(bx - cam, by, (90, 225, 255))
+        if safe % 10 < 5:
+            sx = int(x - cam)
+            draw_explorer(sx, int(feet - 18), (facing, 0))
+            pixel_gun(sx, feet - 14, (facing, 0))
+        draw_hearts(hearts, 50, True)
+        draw_lives(90, True)
+        draw_powers(powers, int(x - cam), int(feet - 18))
+        if at_ship and boss["health"] > 0:
+            message_line("Ship locked: beat the boss first!", HEIGHT // 3)
+        corner_line("Beat the Cave Warden!" if fighting else
+                    "Open the chest!" if boss["health"] <= 0 else "Head right to the boss", 52)
+        if fighting:
+            pygame.draw.rect(screen, (80, 30, 30), (220, 130, 300, 12))
+            pygame.draw.rect(screen, (255, 70, 90), (220, 130, 300 * boss["health"] / warden_full, 12))
+        pygame.draw.rect(screen, (80, 80, 110), (220, 105, 300, 6))  # progress bar
+        pygame.draw.circle(screen, (255, 230, 80), (220 + int(300 * x / CAVE_LENGTH), 108), 7)
+        message_line(f"{planet} Caverns", HEIGHT - 30)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+# ---- Ship explosion ----
+def explode(x, y):
+    """Blow the ship apart at (x, y). Returns False if the window is closed."""
+    backdrop, lettering = screen.copy(), list(shown_words)
+    color = COLORS[ship["color"]][1]
+    sparks = []  # each is [x, y, x speed, y speed, size, color]
+    for i in range(140):
+        angle, pace = random.uniform(0, math.tau), random.uniform(1, 11)
+        sparks.append([x, y, math.cos(angle) * pace, math.sin(angle) * pace, random.uniform(3, 9),
+                       random.choice([(255, 240, 170), (255, 150, 40), (255, 70, 40), color])])
+    sfx("boom")
+    sfx("hurt")
+    for t in range(80):
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+        shake = max(0, 30 - t) // 3
+        screen.fill((0, 0, 0))
+        screen.blit(backdrop, (random.randint(-shake, shake), random.randint(-shake, shake)))
+        screen.text_boxes.extend(lettering)
+        if t < 30:  # shockwave ring of blocks
+            for i in range(36):
+                angle = i * math.tau / 36
+                reach, big = 10 + t * 11, max(3, 12 - t // 3)
+                screen.fill((255, 220, 150), (x + math.cos(angle) * reach - big // 2,
+                                              y + math.sin(angle) * reach - big // 2, big, big))
+        if t < 18:  # fireball
+            pixel_burst(x, y, 24 + t * 6, (255, 130, 40))
+        for spark in sparks:
+            spark[0] += spark[2]
+            spark[1] += spark[3]
+            spark[2] *= 0.96
+            spark[3] *= 0.96
+            spark[4] *= 0.96
+            if spark[4] > 0.6:
+                side = max(1, round(spark[4] * 2 / PIXEL)) * PIXEL
+                screen.fill(spark[5], (spark[0] // 3 * 3, spark[1] // 3 * 3, side, side))
+        pygame.display.flip()
+        clock.tick(60)
+    screen.blit(backdrop, (0, 0))
+    return True
+
+
+# ---- Free-flight survival ----
+SURVIVAL_ENEMIES = 12  # at level 1
+SURVIVAL_MORE = 4      # extra enemies for every level after that
+SURVIVAL_SPEED = 6.5  # top speed
+SURVIVAL_GRIP = 0.35  # 0 to 1: higher turns and stops faster
+SURVIVAL_BOLTS = 10   # shots in each ring around the ship
+SURVIVAL_RELOAD = 18  # frames between rings (60 = 1 second)
+
+
+def run_survival(name, level):
+    """Fly anywhere and destroy every enemy. Returns lives won, or None if the window is closed."""
+    fingers.clear()
+    waiting = min(80, SURVIVAL_ENEMIES + SURVIVAL_MORE * (level - 1))  # enemies still to arrive
+    pos = pygame.math.Vector2(WIDTH / 2, HEIGHT / 2)
+    speed = pygame.math.Vector2(0, 0)
+    aim = pygame.math.Vector2(0, -1)
+    hearts, reload, safe = 3, 0, 120
+    bolts, hunters = [], []  # bolts: [position, velocity]; hunters: position
+    for t in range(10**9):
+        play_music("survival")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+
+        keys = pygame.key.get_pressed()
+        push = pygame.math.Vector2(keys[pygame.K_RIGHT] - keys[pygame.K_LEFT],
+                                   keys[pygame.K_DOWN] - keys[pygame.K_UP])
+        if push:
+            aim = push.normalize()
+        target = aim * SURVIVAL_SPEED if push else pygame.math.Vector2(0, 0)
+        speed += (target - speed) * SURVIVAL_GRIP
+        pos += speed
+        pos.x = max(20, min(WIDTH - 20, pos.x))
+        pos.y = max(20, min(HEIGHT - 20, pos.y))
+
+        reload, safe = max(0, reload - 1), max(0, safe - 1)
+        if keys[pygame.K_SPACE] and reload == 0:  # hold Space to keep firing
+            for i in range(SURVIVAL_BOLTS):  # a ring of shots, evenly spaced
+                way = aim.rotate(i * 360 / SURVIVAL_BOLTS)
+                bolts.append([pos + way * 30, way * 12])
+            reload = SURVIVAL_RELOAD
+            sfx("gun")
+        if waiting and t > 60 and t % max(18, 55 - level * 3) == 0:  # they arrive faster on later levels
+            waiting -= 1
+            x, y = random.choice([(random.randrange(WIDTH), -30), (random.randrange(WIDTH), HEIGHT + 30),
+                                  (-30, random.randrange(HEIGHT)), (WIDTH + 30, random.randrange(HEIGHT))])
+            hunters.append(pygame.math.Vector2(x, y))
+
+        for bolt in bolts[:]:
+            bolt[0] += bolt[1]
+            hit = next((h for h in hunters if h.distance_to(bolt[0]) < 24), None)
+            if hit is not None:
+                hunters.remove(hit)
+                sfx("boom")
+            if hit is not None or not (0 < bolt[0].x < WIDTH and 0 < bolt[0].y < HEIGHT):
+                bolts.remove(bolt)
+        for hunter in hunters[:]:
+            if hunter != pos:
+                hunter += (pos - hunter).normalize() * 1.4
+            if safe == 0 and hunter.distance_to(pos) < 30:
+                hunters.remove(hunter)
+                hearts, safe = hearts - 1, 75
+                sfx("hurt")
+        if hearts <= 0:  # three hits in the void ends the whole run
+            pygame.draw.circle(screen, (10, 8, 28), pos, 36)  # the ship is gone
+            return -1 if explode(int(pos.x), int(pos.y)) else None
+
+        space_backdrop((10, 8, 28))
+        for star in stars:  # the stars slide as you fly, so it feels like moving
+            star[0] = (star[0] - speed.x * star[2] * 0.3) % WIDTH
+            star[1] = (star[1] - speed.y * star[2] * 0.3) % HEIGHT
+            draw_star(star[0], star[1], star[2])
+        for hunter in hunters:
+            draw_glitch_bot(int(hunter.x), int(hunter.y))
+        for bolt in bolts:
+            draw_orb(bolt[0].x, bolt[0].y, 6, (255, 60, 110))
+        if safe % 10 < 5:  # your ship, turned to face the way you are steering
+            turn = math.degrees(math.atan2(aim.x, -aim.y))
+            turned = pygame.transform.rotate(ship_sprite(COLORS[ship["color"]][1]), -round(turn / 15) * 15)
+            screen.blit(turned, turned.get_rect(center=pos))
+        draw_hearts(hearts, 10, False)
+        message_line(f"Enemies: {waiting + len(hunters)}", 40)
+        message_line(f"{name} Galaxy", HEIGHT - 30)
+        if t < 180:
+            message_line(move_hint(), HEIGHT // 3)
+        pygame.display.flip()
+        clock.tick(60)
+        if not waiting and not hunters:
+            sfx("power")
+            return 1
+
+
+# ---- Crystal Swarm: a marching fleet every few levels ----
+
+
+def draw_crystal(x, y, row, frame):
+    """Each row is a different crystal creature that hops as it marches."""
+    color = [(255, 110, 190), (170, 130, 255), (90, 220, 255), (120, 240, 160)][row % 4]
+    put(cached(("alien", row % 4), lambda: pixel_sprite(ALIENS[row % 4], tones(color))), x, y - frame * 3)
+
+
+BLAST_REACH = 76  # how far an exploding alien takes its neighbors with it
+
+
+def draw_blast(x, y, age):
+    """A blocky fireball that grows and fades."""
+    reach = BLAST_REACH * min(1, (age + 4) / 16)
+    for i in range(16):
+        angle = i * math.tau / 16 + i % 3 * 0.2
+        for k, color, size in ((1.0, (255, 80, 60), 10), (0.66, (255, 160, 40), 12), (0.33, (255, 240, 150), 14)):
+            size = max(3, int(size * (1 - age / 24)))
+            plain["rect"](screen, color, (x + math.cos(angle) * reach * k - size // 2,
+                                          y + math.sin(angle) * reach * k - size // 2, size, size))
+
+
+def run_fleet(level):
+    """Returns lives won, or None if the window is closed."""
+    if not hyperspace("Crystal Swarm"):
+        return None
+    aliens = [[75 + col * 56, 110 + row * 46, row] for row in range(4) for col in range(8)]
+    total = len(aliens)
+    shields = [pygame.Rect(left + c * 12, 540 + r * 12, 11, 11)
+               for left in (80, 260, 440) for r in range(3) for c in range(7)]
+    x, hearts, safe, reload, march, frame = WIDTH / 2, 3, 60, 0, 1, 0
+    mine, theirs = [], []  # shots, each [x, y]
+    blasts = []  # explosions: [x, y, age]
+    for t in range(10**9):
+        play_music("battle")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+        keys = pygame.key.get_pressed()
+        x = max(30, min(WIDTH - 30, x + (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 6))
+        reload, safe = max(0, reload - 1), max(0, safe - 1)
+        if t > 90 and keys[pygame.K_SPACE] and reload == 0:
+            mine.append([x, HEIGHT - 80])
+            reload = 18
+            sfx("gun")
+
+        if t > 90:  # a short pause so you can read the title
+            # the fleet speeds up as it gets smaller, and on later levels
+            pace = 0.35 + 1.8 * (1 - len(aliens) / total) + min(level, 30) * 0.03
+            for alien in aliens:
+                alien[0] += march * pace
+            if any(not 30 < alien[0] < WIDTH - 30 for alien in aliens):
+                march = 1 if min(a[0] for a in aliens) <= 30 else -1
+                for alien in aliens:
+                    alien[1] += 18
+                frame = 1 - frame
+            if t % max(25, 75 - level * 4) == 0:  # the lowest alien in a column fires
+                column = random.choice(aliens)[0]
+                shooter = max((a for a in aliens if abs(a[0] - column) < 20), key=lambda a: a[1])
+                theirs.append([shooter[0], shooter[1] + 20])
+
+        for shots, speed in ((mine, -10), (theirs, 4.5)):
+            for shot in shots[:]:
+                shot[1] += speed
+                block = next((b for b in shields if b.collidepoint(shot[0], shot[1])), None)
+                if block:
+                    shields.remove(block)
+                    shots.remove(shot)
+                elif not 0 < shot[1] < HEIGHT:
+                    shots.remove(shot)
+        for shot in mine[:]:
+            hit = next((a for a in aliens if math.hypot(a[0] - shot[0], a[1] - shot[1]) < 20), None)
+            if hit:
+                if len(aliens) < total / 2:  # more than half gone: your ammo now explodes
+                    caught = [a for a in aliens if math.hypot(a[0] - hit[0], a[1] - hit[1]) <= BLAST_REACH]
+                    for alien in caught:
+                        aliens.remove(alien)
+                    blasts.append([hit[0], hit[1], 0])
+                else:
+                    aliens.remove(hit)
+                mine.remove(shot)
+                sfx("boom")
+        for shot in theirs[:]:
+            if safe == 0 and abs(shot[0] - x) < 24 and abs(shot[1] - (HEIGHT - 40)) < 24:
+                theirs.remove(shot)
+                hearts, safe = hearts - 1, 75
+                sfx("hurt")
+        if not aliens:
+            sfx("power")
+            return 1
+        lowest = max(a[1] for a in aliens)
+        if hearts <= 0 or lowest > HEIGHT - 90:  # three hits, or the fleet lands: the run is over
+            return -1 if explode(int(x), HEIGHT - 40) else None
+
+        space_backdrop((8, 8, 24))
+        for star in stars:
+            draw_star(star[0], star[1], star[2])
+        for ax, ay, row in aliens:
+            draw_crystal(int(ax), int(ay), row, frame)
+        for block in shields:
+            screen.fill((60, 160, 156), block.inflate(1, 1))
+            screen.fill((170, 250, 232), (block.x, block.y, block.width, 3))
+            screen.fill((170, 250, 232), (block.x, block.y, 3, block.height))
+        for sx, sy in mine:
+            if len(aliens) < total / 2:  # explosive rounds glow orange
+                pixel_shot(int(sx), int(sy), (255, 140, 40), 14)
+            else:
+                pixel_beam([(sx, sy), (sx, sy + 16)], (255, 200, 60), 10)
+        for blast in blasts[:]:
+            draw_blast(*blast)
+            blast[2] += 1
+            if blast[2] > 20:
+                blasts.remove(blast)
+        if 0 < len(aliens) < total / 2:
+            message_line("Blast shots!", HEIGHT // 2 + 110)
+        for sx, sy in theirs:
+            draw_orb(sx, sy, 6, (255, 80, 80))
+        if safe % 10 < 5 or t < 90:
+            draw_ship(int(x), HEIGHT - 40)
+        draw_hearts(hearts, 10, False)
+        message_line(f"Aliens: {len(aliens)}", 45)
+        if t < 90:
+            message_line("CRYSTAL SWARM", HEIGHT // 2)
+            message_line(move_hint(), HEIGHT // 2 + 40)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+def draw_lives(y, on_foot=False):
+    icon = life_icon(on_foot, 1)
+    screen.blit(icon, (10, y))
+    screen.blit(small_font.render(f"x {extra['lives']} extra", True, (255, 170, 190)), (16 + icon.get_width(), y + 3))
+    draw_artifacts(y + 46)
+
+
+def draw_artifacts(y):
+    """How many artifact pieces you hold."""
+    draw_artifact(22, y, 11)
+    held, uses = extra["artifacts"], extra["artifacts"] // ARTIFACTS_NEEDED
+    words = f"{held} artifacts ({uses} ready)" if uses else f"{held}/{ARTIFACTS_NEEDED} artifacts"
+    screen.blit(small_font.render(words, True, (150, 255, 235)), (40, y - 8))
+
+
+# ---- Comet Wasps: they swoop in, line up, then dive at you ----
+
+
+def draw_wasp(x, y, row, t):
+    color = [(255, 170, 60), (255, 90, 120), (150, 220, 90)][row]
+    flap = (t // 6) % 2
+    wings = cached(("wings", flap), lambda: pixel_sprite(WINGS[flap], {"l": (240, 250, 255), "v": (140, 200, 255)}))
+    put(wings, x, y - 8)
+    put(cached(("wasp", row), lambda: pixel_sprite(WASP, tones(color, a=(220, 210, 240)))), x, y)
+
+
+def run_divers(level):
+    """Returns lives won, -1 if you lose, or None if closed."""
+    wasps = [{"home": pygame.math.Vector2(125 + col * 50, 110 + row * 48), "row": row,
+              "mode": "enter", "clock": -(row * 8 + col) * 5, "side": -40 if col < 4 else WIDTH + 40,
+              "pos": pygame.math.Vector2(-60, -60)} for row in range(3) for col in range(8)]
+    x, hearts, safe, reload = WIDTH / 2, 3, 90, 0
+    mine, theirs = [], []  # shots: [position, velocity]
+    for t in range(10**9):
+        play_music("survival")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+        keys = pygame.key.get_pressed()
+        x = max(30, min(WIDTH - 30, x + (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 6))
+        ship_at = pygame.math.Vector2(x, HEIGHT - 45)
+        reload, safe = max(0, reload - 1), max(0, safe - 1)
+        if keys[pygame.K_SPACE] and reload == 0:
+            mine.append([pygame.math.Vector2(x, HEIGHT - 80), pygame.math.Vector2(0, -11)])
+            reload = 14
+            sfx("gun")
+
+        sway = pygame.math.Vector2(math.sin(t / 50) * 35, 0)
+        for wasp in wasps:
+            wasp["clock"] += 1
+            if wasp["mode"] == "enter" and wasp["clock"] > 0:  # loop in from the side
+                k = min(1, wasp["clock"] / 100)
+                start = pygame.math.Vector2(wasp["side"], 480)
+                bend = pygame.math.Vector2(WIDTH - wasp["side"], 80)
+                wasp["pos"] = start.lerp(bend, k).lerp(bend.lerp(wasp["home"] + sway, k), k)
+                if k == 1:
+                    wasp["mode"] = "wait"
+            elif wasp["mode"] == "wait":
+                wasp["pos"] = wasp["home"] + sway
+            elif wasp["mode"] == "dive":
+                wasp["pos"] += (math.sin(wasp["clock"] / 18) * 3 + wasp["drift"], 3.5 + min(level, 20) * 0.08)
+                if wasp["clock"] == 30:
+                    theirs.append([pygame.math.Vector2(wasp["pos"]), (ship_at - wasp["pos"]).normalize() * 4.5])
+                if wasp["pos"].y > HEIGHT + 30:  # come round again from the top
+                    wasp["mode"], wasp["pos"] = "return", pygame.math.Vector2(wasp["home"].x, -30)
+            elif wasp["mode"] == "return":
+                wasp["pos"].move_towards_ip(wasp["home"] + sway, 5)
+                if wasp["pos"].distance_to(wasp["home"] + sway) < 3:
+                    wasp["mode"] = "wait"
+        waiting = [w for w in wasps if w["mode"] == "wait"]
+        if waiting and t % max(30, 80 - level * 3) == 0:
+            wasp = random.choice(waiting)
+            wasp["mode"], wasp["clock"] = "dive", 0
+            wasp["drift"] = max(-2, min(2, (x - wasp["pos"].x) / 130))
+
+        for shot in mine + theirs:
+            shot[0] += shot[1]
+        mine = [b for b in mine if b[0].y > 0]
+        theirs = [b for b in theirs if 0 < b[0].y < HEIGHT]
+        for shot in mine[:]:
+            hit = next((w for w in wasps if w["pos"].distance_to(shot[0]) < 21), None)
+            if hit:
+                wasps.remove(hit)
+                mine.remove(shot)
+                sfx("boom")
+        if safe == 0:
+            crash = next((w for w in wasps if w["pos"].distance_to(ship_at) < 30), None)
+            stung = next((b for b in theirs if b[0].distance_to(ship_at) < 22), None)
+            if crash or stung:
+                if crash:
+                    wasps.remove(crash)
+                if stung:
+                    theirs.remove(stung)
+                hearts, safe = hearts - 1, 75
+                sfx("hurt")
+        if not wasps:
+            sfx("power")
+            return 1
+        if hearts <= 0:  # three hits: the run is over
+            return -1 if explode(int(x), HEIGHT - 45) else None
+
+        space_backdrop((14, 6, 22))
+        for star in stars:
+            star[1] = (star[1] + star[2] * 1.2) % HEIGHT
+            draw_star(star[0], star[1], star[2])
+        for wasp in wasps:
+            draw_wasp(int(wasp["pos"].x), int(wasp["pos"].y), wasp["row"], t)
+        for pos, _ in mine:
+            pixel_beam([pos, pos + (0, 16)], (255, 200, 60), 10)
+        for pos, _ in theirs:
+            draw_orb(pos.x, pos.y, 6, (255, 80, 80))
+        if safe % 10 < 5:
+            draw_ship(int(x), HEIGHT - 45)
+        draw_hearts(hearts, 10, False)
+        draw_lives(52, False)
+        message_line(f"Wasps: {len(wasps)}", 45)
+        if t < 150:
+            message_line("COMET WASPS", HEIGHT // 2)
+            message_line(move_hint(), HEIGHT // 2 + 40)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+# ---- Dark holes, void rifts and the infected boss ----
+def pixel_blit(x, y, reach, paint):
+    """Paint on a small canvas, give it the sprites' dark outline, then blow it up into square pixels.
+    reach is how far the picture goes from (x, y). paint gets the canvas and its middle."""
+    half = int(reach) // PIXEL + 4
+    art = pygame.Surface((half * 2, half * 2), pygame.SRCALPHA)
+    paint(art, half)
+    ink = pygame.mask.from_surface(art).to_surface(setcolor=INK, unsetcolor=(0, 0, 0, 0))
+    edged = pygame.Surface(art.get_size(), pygame.SRCALPHA)
+    for step in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        edged.blit(ink, step)
+    edged.blit(art, (0, 0))
+    big = pygame.transform.scale(edged, (half * 2 * PIXEL, half * 2 * PIXEL))
+    screen.blit(big, big.get_rect(center=(int(x), int(y))))
+
+
+def draw_dark_hole(x, y, size, t):
+    """A black pit inside bands of purple, with arms of light winding in."""
+    def paint(art, c):
+        r = size / PIXEL
+        for ring, color in enumerate(((52, 14, 84), (80, 24, 124), (116, 40, 170), (168, 84, 222))):
+            wobble = 1 + 0.04 * math.sin(t / 6 + ring)
+            plain["circle"](art, color, (c, c), max(2, round(r * (1.05 - ring * 0.13) * wobble)))
+        dot = max(1, round(r / 22))
+        for arm in range(5):  # spiral arms, built from square pixels
+            for i in range(22):
+                k = i / 22
+                angle = arm * math.tau / 5 + k * 3.4 - t / 14
+                reach = r * (1.04 - k * 0.5)
+                color = (236, 200, 255) if i % 3 == 0 else (190, 120, 245)
+                art.fill(color, (round(c + math.cos(angle) * reach), round(c + math.sin(angle) * reach), dot, dot))
+        plain["circle"](art, (255, 214, 255), (c, c), max(2, round(r * 0.57)))  # the rim
+        plain["circle"](art, (6, 0, 12), (c, c), max(1, round(r * 0.52)))
+        for i in range(14):  # motes being dragged in
+            k = (t / 60 + i / 14) % 1
+            angle = i * 2.4 + k * 5
+            reach = r * (1.25 - k * 0.8)
+            wide = max(1, round(r / 16))
+            art.fill((170, 255, 90), (round(c + math.cos(angle) * reach), round(c + math.sin(angle) * reach), wide, wide))
+
+    pixel_blit(x, y, size * 1.35, paint)
+
+
+def infected_art(level):
+    """This level's boss, turned green and covered in growths."""
+    host = make_boss(level + 1000)
+    art = pygame.transform.grayscale(host["art"])
+    art.fill((140, 255, 90), special_flags=pygame.BLEND_RGB_MULT)
+    solid = pygame.mask.from_surface(art)
+    rng = random.Random(level)
+    wide, tall = art.get_size()
+    for _ in range(16):
+        x, y = rng.randrange(2, wide - 2), rng.randrange(2, tall - 2)
+        if solid.get_at((x, y)):
+            x, y = x // PIXEL * PIXEL, y // PIXEL * PIXEL
+            art.fill(INK, (x - 3, y - 3, 12, 12))
+            art.fill(rng.choice([(190, 70, 220), (230, 255, 90), (120, 30, 150)]), (x, y, 6, 6))
+    return art, "Infected " + host["name"]
+
+
+def run_infection(level):
+    """Fight the infected boss in the void. Returns lives won, or None if the window is closed."""
+    art, name = infected_art(level)
+    full = health = 30 + min(level, 40)
+    x, hearts, safe, reload, hurt = WIDTH / 2, 3, 90, 0, 0
+    mine, spores, pods = [], [], []  # shots and spores: [position, velocity]; pods chase you
+    for t in range(10**9):
+        play_music("boss")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+        keys = pygame.key.get_pressed()
+        x = max(30, min(WIDTH - 30, x + (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 6))
+        ship_at = pygame.math.Vector2(x, HEIGHT - 45)
+        reload, safe, hurt = max(0, reload - 1), max(0, safe - 1), max(0, hurt - 1)
+        if keys[pygame.K_SPACE] and reload == 0:
+            mine.append([pygame.math.Vector2(x, HEIGHT - 80), pygame.math.Vector2(0, -11)])
+            reload = 10
+            sfx("gun")
+
+        boss_at = pygame.math.Vector2(WIDTH / 2 + math.sin(t / 70) * 190, min(230, -80 + t * 3) + math.sin(t / 25) * 18)
+        angry = health < full / 2
+        if t > 100 and t % (55 if angry else 80) == 0:  # a fan of spores
+            for lean in (-40, -20, 0, 20, 40) if angry else (-25, 0, 25):
+                aim = (ship_at - boss_at).normalize().rotate(lean)
+                spores.append([boss_at + (0, 50), aim * 3.6])
+        if t > 100 and t % 210 == 0 and len(pods) < 3:
+            pods.append([boss_at + (0, 40), pygame.math.Vector2(0, 2)])
+        for pod in pods:  # pods drift after you
+            pod[1] += (ship_at - pod[0]).normalize() * 0.08
+            pod[1].scale_to_length(min(2.6, pod[1].length()))
+        for thing in mine + spores + pods:
+            thing[0] += thing[1]
+        mine = [b for b in mine if b[0].y > 0]
+        spores = [b for b in spores if -20 < b[0].x < WIDTH + 20 and b[0].y < HEIGHT]
+
+        body = art.get_rect(center=boss_at).inflate(-24, -24)
+        for shot in mine[:]:
+            pod = next((p for p in pods if p[0].distance_to(shot[0]) < 22), None)
+            if pod:
+                pods.remove(pod)
+                mine.remove(shot)
+                sfx("boom")
+            elif body.collidepoint(shot[0]):
+                mine.remove(shot)
+                health, hurt = health - 1, 4
+        if safe == 0:
+            hit = next((b for b in spores if b[0].distance_to(ship_at) < 22), None)
+            bump = next((p for p in pods if p[0].distance_to(ship_at) < 30), None)
+            if hit or bump:
+                if hit:
+                    spores.remove(hit)
+                if bump:
+                    pods.remove(bump)
+                hearts, safe = hearts - 1, 75
+                sfx("hurt")
+        if health <= 0:
+            if not explode(int(boss_at.x), int(boss_at.y)):
+                return None
+            sfx("power")
+            return 1
+        if hearts <= 0:  # three hits in the void ends the whole run
+            return -1 if explode(int(x), HEIGHT - 45) else None
+
+        screen.fill((10, 2, 18))
+        draw_void_rift(WIDTH // 2, 230, 330, t)
+        for star in stars:
+            star[1] = (star[1] + star[2] * 1.5) % HEIGHT
+            draw_star(star[0], star[1], star[2], (170, 240, 140))
+        picture = art
+        if hurt:
+            picture = art.copy()
+            picture.fill((120, 120, 120), special_flags=pygame.BLEND_RGB_ADD)
+        screen.blit(picture, picture.get_rect(center=boss_at))
+        for pos, _ in pods:
+            draw_orb(pos.x, pos.y, 15, (130, 50, 170), "rock")
+            draw_orb(pos.x, pos.y, 7 + int(2 * math.sin(t / 5)), (170, 255, 90))
+        for pos, _ in spores:
+            draw_orb(pos.x, pos.y, 8, (150, 225, 60))
+        for pos, _ in mine:
+            pixel_beam([pos, pos + (0, 16)], (255, 200, 60), 10)
+        if safe % 10 < 5:
+            draw_ship(int(x), HEIGHT - 45)
+        draw_hearts(hearts, 10, False)
+        pygame.draw.rect(screen, (60, 20, 70), (130, 122, 340, 12))
+        pygame.draw.rect(screen, (170, 255, 90), (130, 122, max(0, 340 * health / full), 12))
+        message_line(name, 100)
+        if t < 150:
+            message_line("INSIDE THE VOID", HEIGHT // 2)
+            message_line(move_hint(), HEIGHT // 2 + 40)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+VOID_BATTLES = ["Crystal Swarm", "Comet Wasps", "Survival", "Infected battle"]
+last_void = None
+
+
+# ---- Portal cut scenes ----
+def loose_ship(x, y, size, turn):
+    """Your ship, shrunk and spun as something drags it about."""
+    sprite = ship_sprite(COLORS[ship["color"]][1])
+    art = pygame.transform.rotate(pygame.transform.scale(sprite, (max(1, int(sprite.get_width() * size)),
+                                                                  max(1, int(sprite.get_height() * size)))), turn)
+    screen.blit(art, art.get_rect(center=(int(x), int(y))))
+
+
+def draw_rift_maw(x, y, scale, gape, tick):
+    """The thing that lives in the void, built from the same square, shaded, outlined pixels as the sprites.
+    A horned, many-eyed mouth with feelers. gape is 0 shut to 1 wide."""
+    art = pygame.Surface((WIDTH // PIXEL, HEIGHT // PIXEL), pygame.SRCALPHA)
+    drop = 120 * gape  # how far the lower jaw hangs
+
+    def at(px, py):
+        return (round((x + px * scale) / PIXEL), round((y + py * scale) / PIXEL))
+
+    def part(color, points):
+        plain["polygon"](art, color, [at(*q) for q in points])
+        plain["polygon"](art, INK, [at(*q) for q in points], 1)
+
+    def patch(color, points):  # light and shade, with no line round it
+        plain["polygon"](art, color, [at(*q) for q in points])
+
+    skin, jaw, horn, tooth = (104, 54, 166), (82, 40, 138), (196, 172, 232), (240, 255, 248)
+    for side in (-1, 1):  # feelers, thick at the root, with a glowing bead on the end
+        for k in range(3):
+            path = [(side * (80 + i * 17), -40 + k * 55 + math.sin(tick / 6 + i * 0.7 + k * 2) * i * 4)
+                    for i in range(8)]
+            for color, grow, lift in ((INK, 2, 0), (jaw, 0, 0), (shade_of(jaw, 1.45), -3, 4)):
+                for i in range(7):
+                    thick = max(1, round((26 - i * 3) * scale / PIXEL) + grow)
+                    pygame.draw.line(art, color, at(path[i][0], path[i][1] - lift),
+                                     at(path[i + 1][0], path[i + 1][1] - lift), thick)
+            tip = at(*path[-1])
+            plain["rect"](art, INK, (tip[0] - 3, tip[1] - 3, 6, 6))
+            plain["rect"](art, (130, 255, 225), (tip[0] - 2, tip[1] - 2, 4, 4))
+    for side in (-1, 1):  # horns, lit on one face, with rings
+        part(horn, [(side * 45, -105), (side * 140, -195), (side * 102, -68)])
+        patch(shade_of(horn, 0.68), [(side * 72, -92), (side * 137, -191), (side * 102, -70)])
+        for k in (0.3, 0.55):
+            pygame.draw.line(art, INK, at(side * (45 + 95 * k), -105 - 90 * k), at(side * (102 + 38 * k), -68 - 127 * k))
+    head = [(-118, -10), (-104, -86), (-48, -128), (48, -128), (104, -86), (118, -10)]
+    part(skin, head)
+    patch(shade_of(skin, 1.35), [(-108, -30), (-97, -83), (-46, -122), (30, -122), (-20, -108), (-78, -76)])
+    patch(shade_of(skin, 0.7), [(104, -82), (114, -14), (72, -14), (90, -44)])
+    dice = random.Random(5)
+    for _ in range(46):  # scales, fixed to the head so they ride along with it
+        px, py = dice.randint(-90, 88), dice.randint(-112, -30)
+        spot = at(px, py)
+        art.fill(shade_of(skin, dice.choice((0.72, 0.82, 1.25))), (spot[0], spot[1], 2, 1))
+    part((14, 4, 26), [(-114, -12), (114, -12), (92, 32 + drop), (-92, 32 + drop)])  # inside the mouth
+    if gape > 0.3:
+        for reach, color in ((40, (24, 92, 92)), (28, (44, 158, 140)), (15, (130, 255, 225))):
+            r = reach * gape
+            patch(color, [(-r, 14 + drop * 0.45), (-r * 0.6, 14 + drop * 0.45 - r * 0.8),
+                          (r * 0.6, 14 + drop * 0.45 - r * 0.8), (r, 14 + drop * 0.45),
+                          (r * 0.6, 14 + drop * 0.45 + r * 0.8), (-r * 0.6, 14 + drop * 0.45 + r * 0.8)])
+    part(jaw, [(-108, 16 + drop), (108, 16 + drop), (76, 70 + drop), (0, 98 + drop), (-76, 70 + drop)])
+    patch(shade_of(jaw, 0.68), [(100, 24 + drop), (74, 68 + drop), (0, 94 + drop), (-74, 68 + drop), (0, 76 + drop)])
+    patch(shade_of(jaw, 1.35), [(-102, 20 + drop), (102, 20 + drop), (98, 30 + drop), (-98, 30 + drop)])
+    for i in range(8):  # teeth, upper then lower, each with a shaded side
+        left = -108 + i * 27
+        long = 30 + 14 * (i % 2)
+        part(tooth, [(left, -14), (left + 26, -14), (left + 13, long)])
+        patch(shade_of(tooth, 0.72), [(left + 16, -10), (left + 22, -10), (left + 14, long - 8)])
+        high = -18 + 10 * (i % 2)
+        part(tooth, [(left + 4, 24 + drop), (left + 28, 24 + drop), (left + 16, high + drop)])
+        patch(shade_of(tooth, 0.72), [(left + 19, 20 + drop), (left + 24, 20 + drop), (left + 17, high + 8 + drop)])
+    for px, py, wide in ((-55, -60, 20), (55, -60, 20), (0, -94, 15), (-88, -34, 10), (88, -34, 10)):
+        eye = at(px, py)
+        r = max(2, round(wide * scale / PIXEL))
+        art.fill(INK, (eye[0] - r - 1, eye[1] - r, 2 * r + 3, 2 * r + 1))  # square socket
+        art.fill(INK, (eye[0] - r, eye[1] - r - 1, 2 * r + 1, 2 * r + 3))
+        art.fill((170, 255, 90), (eye[0] - r, eye[1] - r, 2 * r + 1, 2 * r + 1))
+        art.fill((96, 178, 50), (eye[0] - r, eye[1] + r // 2, 2 * r + 1, r - r // 2 + 1))
+        art.fill(INK, (eye[0] - r // 3, eye[1] - r // 2, 2 * (r // 3) + 1, r + 2))  # slit pupil
+        art.fill((255, 255, 255), (eye[0] - r + 1, eye[1] - r + 1, max(1, r // 2), max(1, r // 2)))
+    ink = pygame.mask.from_surface(art).to_surface(setcolor=INK, unsetcolor=(0, 0, 0, 0))
+    edged = pygame.Surface(art.get_size(), pygame.SRCALPHA)
+    for step in ((1, 0), (-1, 0), (0, 1), (0, -1)):  # the dark line every sprite has round it
+        edged.blit(ink, step)
+    edged.blit(art, (0, 0))
+    screen.blit(pygame.transform.scale(edged, (art.get_width() * PIXEL, art.get_height() * PIXEL)), (0, 0))
+
+
+def portal_scene(dark):
+    """Fly into a dark hole (dark=True) or a void rift. Returns False if the window is closed."""
+    mid = pygame.math.Vector2(WIDTH / 2, 290)
+    rng = random.Random(7 if dark else 11)
+    stars = [(pygame.math.Vector2(rng.uniform(0, WIDTH), rng.uniform(0, HEIGHT)), rng.choice((2, 2, 4)))
+             for _ in range(110)]
+    cracks = []  # jagged lines that spread from where the void will open
+    for i in range(11):
+        point, line = pygame.math.Vector2(mid), [pygame.math.Vector2(mid)]
+        for _ in range(7):
+            point = point + pygame.math.Vector2(rng.uniform(30, 70), 0).rotate(i * 360 / 11 + rng.uniform(-35, 35))
+            line.append(point)
+        cracks.append(line)
+    sfx("missile")
+    for t in range(240):  # 4 seconds
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+                return True
+        pull = min(1, t / 190)
+        shake = pygame.math.Vector2(random.randint(-4, 4), random.randint(-4, 4)) * (pull if t < 190 else 0)
+        centre = mid + shake
+        screen.fill((14, 4, 24) if dark else (4, 16, 24))
+        if dark:
+            size = 30 + 190 * pull ** 2
+            for star, wide in stars:  # starlight bends round and falls in
+                away = star - mid
+                spin = away.rotate(pull * pull * 26000 / (away.length() + 90))
+                spot = centre + spin * (1 - 0.75 * pull * pull)
+                plain["rect"](screen, (210, 180, 255), (spot.x, spot.y, wide, wide))
+            draw_dark_hole(centre.x, centre.y, size, t)
+            # the ship circles closer and closer, getting smaller as it falls
+            fall = min(1, max(0, (t - 30) / 150))
+            orbit = pygame.math.Vector2(0, 260 * (1 - fall) ** 1.4).rotate(fall * fall * 900)
+            if fall < 1:
+                loose_ship(centre.x + orbit.x, centre.y + orbit.y, 1.3 * (1 - 0.9 * fall), -fall * fall * 1400)
+        else:
+            for star, wide in stars:
+                plain["rect"](screen, (150, 230, 225), (star.x + shake.x, star.y + shake.y, wide, wide))
+            spread = min(1, t / 80) * 7  # the cracks creep outward
+
+            def split():
+                for line in cracks:
+                    for n in range(int(spread) + 1):
+                        if n >= len(line) - 1:
+                            break
+                        end = line[n].lerp(line[n + 1], min(1, spread - n))
+                        pygame.draw.line(screen, INK, line[n] + shake, end + shake, 16)
+                        pygame.draw.line(screen, (60, 190, 170), line[n] + shake, end + shake, 10)
+                        pygame.draw.line(screen, (220, 255, 245), line[n] + shake, end + shake, 4)
+
+            pixelated(split)
+            # space rips open and the Rift Maw climbs out to feed
+            shut = min(1, max(0, (t - 182) / 8))
+            size = 300 * min(1, max(0, (t - 50) / 50)) ** 0.6 * (1 - shut)
+            if size > 0:
+                draw_void_rift(centre.x, centre.y, size, t)
+            out = min(1, max(0, (t - 75) / 50))
+            lunge = min(1, max(0, (t - 138) / 32)) ** 2
+            bite = min(1, max(0, (t - 170) / 9))
+            gape = out * (1 - bite)
+            start = pygame.math.Vector2(WIDTH / 2, HEIGHT - 100)
+            head = centre + (0, 190 * lunge - 140 * min(1, max(0, (t - 180) / 12)))
+            flee = pygame.math.Vector2(math.sin(t * 0.7) * 26 * out * (1 - lunge), 0)
+            spot = start.lerp((mid.x, 525), lunge) + flee + shake
+            ship_args = (spot.x, spot.y, 1.3 - 0.4 * lunge, math.sin(t / 3) * 25 * out)
+            inside = lunge > 0.55  # once it is in the jaws, draw it over the dark of the mouth
+            if not inside:
+                loose_ship(*ship_args)
+            if out > 0 and t < 192:
+                draw_rift_maw(head.x, head.y, (0.25 + 0.75 * out) * (1 + 0.3 * lunge), gape, t)
+            if inside and bite < 0.6:
+                loose_ship(*ship_args)
+        name = "THE DARK HOLE" if dark else "THE VOID"
+        message_line(("Gravity has you..." if dark else "Space is splitting...") if t < 130 else
+                     ("Falling in!" if dark else "The Rift Maw!" if t < 170 else "Swallowed!") if t < 192 else name, 60)
+        hint = ToonFont(None, 24).render(f"Press {key_name('ENTER')} to skip", True, (200, 200, 230))
+        screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 24)))
+        if t >= 182:  # swallowed: flash, then fade to black with the name
+            veil = pygame.Surface((WIDTH, HEIGHT))
+            veil.fill((200, 160, 255) if dark else (210, 255, 245))
+            if t < 192:
+                veil.set_alpha((t - 182) * 25)
+                screen.blit(veil, (0, 0))
+            else:
+                screen.fill((0, 0, 0))
+                message_line(name, HEIGHT // 2)
+                veil.set_alpha(max(0, 225 - (t - 192) * 12))
+                screen.blit(veil, (0, 0))
+        if t == 182:
+            sfx("boom")
+        pygame.display.flip()
+        clock.tick(60)
+    return True
+
+
+def run_dark_hole(level):
+    """A harder planet round, top-down or side-scrolling. Returns lives won, or None if closed."""
+    if not portal_scene(True):
+        return None
+    style = random.choice(["top", "side"])
+    prize = run_surface((level - 1) * POINTS_PER_LEVEL, style)
+    if prize == 1:  # the bonus for winning
+        extra["credits"] += 25
+        extra["artifacts"] += 1
+        for ability in ABILITIES:
+            cooldown[ability] = 0
+    return prize
+
+
+def draw_void_rift(x, y, size, tick):
+    """A jagged tear in space, edged in cold green light."""
+    def paint(art, c):
+        r = size / PIXEL
+
+        def star(reach_of, layer):
+            points = []
+            for i in range(16):
+                angle = i * math.tau / 16
+                reach = reach_of * (1 if i % 2 == 0 else 0.55) * (1 + 0.08 * math.sin(tick / 5 + i * 2.3))
+                points.append((round(c + math.cos(angle) * reach * 0.62), round(c + math.sin(angle) * reach)))
+            return points
+
+        for layer, color in enumerate(((20, 90, 90), (40, 170, 150), (130, 255, 225), (230, 255, 248), (8, 4, 20))):
+            plain["polygon"](art, color, star(r * (1 - layer * (0.15 if layer < 4 else 0.13)), layer))
+        dice = random.Random(3)
+        wide = max(1, round(r / 30))
+        for i in range(14):  # specks of light deep inside, sinking away
+            k = (tick / 70 + i / 14) % 1
+            angle = dice.uniform(0, math.tau) + k
+            reach = r * 0.3 * (1 - k)
+            art.fill((90, 220, 200), (round(c + math.cos(angle) * reach * 0.62), round(c + math.sin(angle) * reach), wide, wide))
+        for i in range(6):  # square sparks circling the tear
+            angle = tick / 14 + i * math.tau / 6
+            big = max(2, round(r / 15))
+            art.fill((200, 255, 240), (round(c + math.cos(angle) * r * 0.75), round(c + math.sin(angle) * r * 0.95), big, big))
+
+    pixel_blit(x, y, size * 1.15, paint)
+
+
+def new_rift():
+    return {"spot": None, "wait": random.randint(1500, 2700)}
+
+
+INFECTED_ODDS = 0.176  # the others are 1: this makes it turn up 70% less often than an equal share
+
+
+def pick_void_battle(last):
+    """The computer's choice. Never the same battle twice in a row."""
+    choices = [battle for battle in VOID_BATTLES if battle != last]
+    return random.choices(choices, [INFECTED_ODDS if b == "Infected battle" else 1 for b in choices])[0]
+
+
+def run_void(level):
+    """A bonus battle picked by the computer. Returns lives won, -1 if you lose, or None if closed."""
+    global last_void
+    pick = pick_void_battle(last_void)
+    last_void = pick
+    start = VOID_BATTLES.index(pick)
+    if not portal_scene(False):
+        return None
+    fingers.clear()
+    for t in range(150):  # the names flash by, slower and slower, then stop on the pick
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+        turns = len(VOID_BATTLES) * 4  # whole laps, so it lands back on the pick
+        step = int(turns * (1 - (1 - min(1, t / 100)) ** 2))
+        screen.fill((10, 2, 18))
+        draw_void_rift(WIDTH // 2, HEIGHT // 2, 320, t)
+        message_line("BONUS BATTLE", 90)
+        message_line("The void is choosing...", 140)
+        corner = ToonFont(None, 30).render("Take 3 hits and your run is over!", True, (255, 130, 150))
+        screen.blit(corner, corner.get_rect(center=(WIDTH // 2, 540)))
+        for row, battle in enumerate(VOID_BATTLES):
+            lit = row == (start + step) % len(VOID_BATTLES)
+            glass_button((130, 215 + row * 74, WIDTH - 260, 58), battle, (170, 255, 90) if lit else PLUM, lit=lit, size=34)
+        if t % 8 == 0 and t < 100:
+            sfx("gun")
+        pygame.display.flip()
+        clock.tick(60)
+    if pick == "Crystal Swarm":
+        prize = run_fleet(level)
+    elif pick == "Comet Wasps":
+        prize = run_divers(level)
+    elif pick == "Survival":
+        prize = run_survival(GALAXIES[sector_number((level - 1) * POINTS_PER_LEVEL) % len(GALAXIES)], level)
+    else:
+        prize = run_infection(level)
+    if prize == 1:  # the bonus for winning
+        extra["credits"] += 25
+        for ability in ABILITIES:
+            cooldown[ability] = 0
+    return prize
+
+
+# ---- Hyperspace jump ----
+def hyperspace(title):
+    """Warp into a special mode. Returns False if the window is closed."""
+    mid = pygame.math.Vector2(WIDTH / 2, HEIGHT / 2 - 40)
+    # each star is [direction, distance from the middle, color]
+    streaks = [[pygame.math.Vector2(1, 0).rotate(random.uniform(0, 360)), random.uniform(20, 480),
+                random.choice([(255, 255, 255), (150, 200, 255), (190, 150, 255)])] for _ in range(220)]
+    sfx("missile")
+    for t in range(210):  # 3.5 seconds: charge up, jump, arrive
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+        power = min(1, max(0, (t - 40) / 60)) * min(1, (210 - t) / 40)  # speed of the stars
+        screen.fill((3, 3, 14))
+        for i in range(6, 0, -1):  # glow at the end of the tunnel
+            plain["circle"](screen, (10 + int(power * (30 - i * 4)), 10, 30 + int(power * (90 - i * 10))),
+                               mid, i * 22 * power + 1)
+        for star in streaks:
+            star[1] += 0.3 + star[1] * 0.09 * power
+            if star[1] > 520:
+                star[1] = random.uniform(10, 80)
+            tail = max(0, star[1] - 2 - star[1] * 0.55 * power)  # stars stretch into lines
+            pygame.draw.line(screen, star[2], mid + star[0] * tail, mid + star[0] * star[1], 1 + int(star[1] / 180))
+        shake = random.randint(-3, 3) if power > 0.8 else 0
+        draw_ship(WIDTH // 2 + shake, HEIGHT - 150 + shake)
+        message_line("Charging hyperdrive..." if t < 60 else "HYPERSPACE!" if t < 160 else title, 80)
+        if 40 <= t < 55 or t >= 195:  # white flash when you jump and when you arrive
+            flash = pygame.Surface((WIDTH, HEIGHT))
+            flash.fill((255, 255, 255))
+            flash.set_alpha(255 - (t - 40) * 17 if t < 55 else (t - 195) * 17)
+            screen.blit(flash, (0, 0))
+        pygame.display.flip()
+        clock.tick(60)
+    sfx("boom")
+    return True
+
+
+def run_surface(score, dark=None):
+    """The adventure on foot. dark is None, "top" or "side" for the dark hole's harder rounds.
+    Returns lives won, or None if the window is closed."""
+    planet, color, _ = PLANETS[(score // POINTS_PER_LEVEL) % len(PLANETS)]  # the one in the sky
+    if dark:
+        planet, color = "Dark " + planet, (130, 70, 180)
+    ground = tuple(c // 2 for c in color)
+    if not landing_cutscene(planet, ground):
+        return None
+    x, y, facing = WIDTH // 2, 600, (0, -1)
+    _, hearts, speed, fire_gap, _ = PILOTS[ship["pilot"]]
+    hearts += 1 if 13 in extra["skills"] else 0
+    speed += 1 if 14 in extra["skills"] else 0
+    fire_gap -= 5 if 15 in extra["skills"] else 0
+    if dark:
+        hearts = 3
+    if dark == "side" or (not dark and (score // POINTS_PER_LEVEL) % len(PLANETS) % 2 == 1):  # Venus, Mars...
+        global side_scrolling
+        side_scrolling = True
+        fingers.clear()
+        try:
+            return run_caverns(planet, color, hearts, speed, fire_gap, bool(dark))
+        finally:
+            side_scrolling = False
+            fingers.clear()
+    reload, safe, prize, opened_chest = 0, 60, 0, False
+    bullets = []  # each is [x, y, x speed, y speed]
+    rocks = [pygame.Rect(random.choice([60, 180, 360, 480]), row, 60, 45) for row in (180, 300, 430)]
+    crawlers = [[random.randint(60, 540), random.randint(90, 380)] for _ in range(11 if dark else 5)]
+    chest = pygame.Rect(WIDTH // 2 - 25, 60, 50, 36)
+    parked = pygame.Rect(WIDTH // 2 - 35, 625, 70, 60)
+    left_ship = False
+    powers = new_powers(hearts)
+
+    def spot(c):
+        return (c[0], c[1])
+
+    while True:
+        play_music("surface")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+            if event.type == pygame.KEYDOWN:
+                hearts = use_power(powers, event.key, hearts, (x, y), crawlers, spot)
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE and reload == 0:
+                bullets.append([x + facing[0] * 24, y + facing[1] * 24, facing[0] * 10, facing[1] * 10])
+                reload = fire_gap
+                sfx("gun")
+
+        keys = pygame.key.get_pressed()
+        dx = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
+        dy = keys[pygame.K_DOWN] - keys[pygame.K_UP]
+        if dx or dy:
+            facing = (dx, 0) if dx else (0, dy)
+        pace = speed
+        if powers["dash"]:
+            (dx, dy), pace = facing, speed + 9
+        for step_x, step_y in ((dx * pace, 0), (0, dy * pace)):  # one direction at a time
+            body = pygame.Rect(x + step_x - 12, y + step_y - 12, 24, 24)
+            if body.collidelist(rocks) == -1 and not body.colliderect(chest):
+                x = max(20, min(WIDTH - 20, x + step_x))
+                y = max(40, min(HEIGHT - 20, y + step_y))
+
+        reload, safe = max(0, reload - 1), max(0, safe - 1)
+        for bullet in bullets[:]:
+            bullet[0] += bullet[2]
+            bullet[1] += bullet[3]
+            hit = next((c for c in crawlers if math.hypot(c[0] - bullet[0], c[1] - bullet[1]) < 20), None)
+            if hit:
+                crawlers.remove(hit)
+                sfx("boom")
+            off = not (0 < bullet[0] < WIDTH and 0 < bullet[1] < HEIGHT)
+            if hit or off or any(r.collidepoint(bullet[0], bullet[1]) for r in rocks):
+                bullets.remove(bullet)
+        for c in crawlers[:]:
+            dist = math.hypot(x - c[0], y - c[1]) or 1
+            if powers["freeze"]:
+                continue
+            c[0] += (x - c[0]) / dist * (1.4 if dark else 0.8)
+            c[1] += (y - c[1]) / dist * (1.4 if dark else 0.8)
+            if dist < 26 and safe == 0:
+                hearts, safe = hearts - 1, 75
+                sfx("hurt")
+        hearts, safe = tick_powers(powers, hearts, safe, (x, y), crawlers, spot)
+        if not crawlers and not opened_chest and chest.inflate(40, 40).collidepoint(x, y):
+            opened_chest, prize = True, 2 if 18 in extra["skills"] else 1
+            sfx("power")
+            if dark:
+                return 1  # round won
+
+        if not parked.collidepoint(x, y):
+            left_ship = True
+        if hearts <= 0 and dark:
+            return 0  # three hits: no bonus, but your run goes on
+        if hearts <= 0 and extra["lives"]:  # spend an extra life and carry on
+            extra["lives"] -= 1
+            hearts, safe = powers["max"], 150
+            sfx("power")
+        at_ship = left_ship and parked.collidepoint(x, y)
+        if hearts <= 0 or (at_ship and opened_chest):  # no takeoff until the chest is open
+            return prize
+
+        screen.blit(surface_ground(ground), (0, 0))
+        for rock in rocks:
+            art = boulder((128, 118, 140))
+            screen.blit(art, art.get_rect(center=rock.center))
+        draw_chest(chest, opened_chest)
+        draw_ship(WIDTH // 2, 655)
+        for cx, cy in crawlers:
+            draw_bug(cx, cy)
+        for bullet in bullets:
+            pixel_shot(bullet[0], bullet[1], (90, 225, 255))
+        if safe % 10 < 5:  # blink after being hurt
+            draw_explorer(x, y, facing)
+            pixel_gun(x, y + 4, facing)
+        draw_hearts(hearts, 10, True)
+        draw_lives(52, True)
+        draw_powers(powers, x, y)
+        goal = "Artifact found! Walk to your ship" if opened_chest else (
+            f"Crawlers left: {len(crawlers)}" if crawlers else "Open the chest!")
+        if at_ship and not opened_chest:
+            message_line("Ship locked: open the chest first!", HEIGHT // 2)
+        corner_line(planet, 10)
+        corner_line(goal, 40)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+# ---- Starbreaker: three artifacts turn your ship into a giant robot ----
+ARTIFACTS_NEEDED = 3
+STARBREAKER_BUTTON = pygame.Rect(WIDTH - 210, 425, 200, 46)
+starbreaker_requested = False  # set by G, R3 or the on-screen button
+
+
+def draw_artifact(x, y, size):
+    """A glowing relic shard."""
+    plain["circle"](screen, (60, 40, 110), (x, y), int(size * 1.25))
+    pygame.draw.polygon(screen, (110, 240, 220), [(x, y - size), (x + size * 0.6, y - size * 0.1),
+                                                  (x, y + size), (x - size * 0.6, y - size * 0.1)])
+    pygame.draw.polygon(screen, (220, 255, 250), [(x, y - size * 0.6), (x + size * 0.22, y - size * 0.1),
+                                                  (x, y + size * 0.35), (x - size * 0.22, y - size * 0.1)])
+
+
+def draw_starbreaker(x, y, k, t):
+    """The whole robot: the close-up's own armour, shrunk, with fists and legs added."""
+    global screen
+    real, tall = screen, pygame.Surface((600, 1080), pygame.SRCALPHA)
+    screen = tall
+    try:
+        draw_starbreaker_legs()
+        draw_starbreaker_portrait(t)
+        draw_starbreaker_fists()
+    finally:
+        screen = real
+    small = pygame.transform.scale(tall, (217, 390))  # about 10% under the first size
+    screen.blit(small, small.get_rect(midtop=(x, y - 188)))  # the core sits where the beam starts
+
+
+def draw_starbreaker_legs():
+    paint = COLORS[ship["color"]][1]
+    dark, mid_dark, edge = (74, 56, 118), (100, 80, 152), (46, 34, 80)
+    pygame.draw.polygon(screen, dark, [(214, 660), (386, 660), (410, 750), (190, 750)])  # hips
+    for side in (-1, 1):
+        def at(x, y):
+            return (300 + side * x, y)
+        for i in range(4):  # the same stacked joints as the arms
+            out = 40 + i * 14
+            pygame.draw.polygon(screen, mid_dark if i % 2 else dark, [at(out, 735 + i * 70), at(out + 82, 735 + i * 70),
+                                                                      at(out + 90, 798 + i * 70), at(out + 8, 798 + i * 70)])
+        pygame.draw.polygon(screen, paint, [at(84, 1008), at(182, 1008), at(232, 1072), at(70, 1072)])  # boots
+        plain["polygon"](screen, shade_of(paint, 1.3), [at(90, 1012), at(178, 1012), at(188, 1028), at(88, 1028)])
+        pygame.draw.polygon(screen, edge, [at(116, 862), at(160, 862), at(172, 888), at(138, 908), at(108, 888)])  # knees
+        plain["circle"](screen, (255, 210, 90), at(139, 882), 11)
+
+
+def draw_starbreaker_fists():
+    paint = COLORS[ship["color"]][1]
+    for side in (-1, 1):
+        def at(x, y):
+            return (300 + side * x, y)
+        pygame.draw.polygon(screen, paint, [at(146, 700), at(234, 708), at(250, 760), at(218, 800), at(160, 792), at(138, 746)])
+        plain["polygon"](screen, shade_of(paint, 1.3), [at(152, 706), at(228, 712), at(232, 732), at(150, 726)])
+        plain["polygon"](screen, shade_of(paint, 0.65), [at(160, 778), at(228, 780), at(216, 796), at(164, 790)])
+
+
+def draw_starbreaker_portrait(t):
+    """A close-up of Starbreaker: armour plates, one gold eye and the teal core."""
+    paint = COLORS[ship["color"]][1]
+    lit, shade = shade_of(paint, 1.3), shade_of(paint, 0.65)
+    dark, mid_dark, edge = (74, 56, 118), (100, 80, 152), (46, 34, 80)
+    teal, glow = (60, 190, 180), (160, 255, 240)
+    for side in (-1, 1):  # huge hexagon shoulders
+        def at(x, y):
+            return (300 + side * x, y)
+        pygame.draw.polygon(screen, paint, [at(118, 400), at(208, 338), at(300, 372), at(300, 500), at(214, 560), at(126, 500)])
+        plain["polygon"](screen, lit, [at(130, 402), at(208, 350), at(290, 380), at(208, 408)])
+        plain["polygon"](screen, shade, [at(134, 494), at(214, 544), at(292, 492), at(214, 500)])
+        pygame.draw.polygon(screen, edge, [at(180, 430), at(214, 410), at(250, 430), at(250, 468), at(214, 490), at(180, 468)])
+        plain["circle"](screen, (255, 210, 90), at(215, 450), 18)
+        plain["circle"](screen, (255, 250, 210), at(209, 444), 6)
+        for i in range(3):  # arm joints
+            pygame.draw.polygon(screen, mid_dark if i % 2 else dark, [at(150, 540 + i * 56), at(232, 552 + i * 56),
+                                                                      at(226, 596 + i * 56), at(148, 588 + i * 56)])
+    pygame.draw.polygon(screen, dark, [(262, 320), (338, 320), (352, 400), (248, 400)])  # neck
+    for y in (340, 362, 384):
+        pygame.draw.line(screen, edge, (258, y), (342, y), 8)
+    pygame.draw.polygon(screen, paint, [(150, 390), (450, 390), (418, 560), (356, 620), (244, 620), (182, 560)])  # chest
+    plain["polygon"](screen, lit, [(160, 396), (440, 396), (412, 424), (188, 424)])
+    plain["polygon"](screen, shade, [(190, 558), (246, 612), (354, 612), (410, 558), (350, 584), (250, 584)])
+    pygame.draw.polygon(screen, dark, [(214, 640), (386, 640), (372, 700), (228, 700)])  # waist
+    for y in (652, 674):
+        pygame.draw.line(screen, mid_dark, (232, y), (368, y), 10)
+    pulse = 46 + 5 * math.sin(t / 6)
+    pygame.draw.polygon(screen, edge, [(300, 420), (376, 470), (376, 530), (300, 580), (224, 530), (224, 470)])
+    plain["circle"](screen, teal, (300, 500), int(pulse + 12))
+    plain["circle"](screen, glow, (300, 500), int(pulse - 8))
+    plain["circle"](screen, (255, 255, 255), (284, 484), 14)
+    # a tall round dome of a head, with one eye behind a dark visor
+    pygame.draw.circle(screen, dark, (300, 232), 104)
+    plain["circle"](screen, mid_dark, (286, 214), 80)
+    pygame.draw.polygon(screen, edge, [(204, 222), (396, 222), (380, 286), (220, 286)])
+    plain["circle"](screen, (255, 190, 60), (300, 254), 27)
+    plain["circle"](screen, (255, 240, 150), (300, 254), 17)
+    plain["circle"](screen, (255, 255, 255), (291, 246), 7)
+    for y in (302, 318):
+        pygame.draw.line(screen, edge, (262, y), (338, y), 8)
+    for side in (-1, 1):
+        pygame.draw.circle(screen, paint, (300 + side * 108, 252), 24)
+        plain["circle"](screen, shade, (300 + side * 108, 252), 10)
+    pygame.draw.circle(screen, glow, (300, 92), 26, 10)  # floating halo ring
+    pygame.draw.line(screen, mid_dark, (300, 118), (300, 130), 10)
+
+
+def draw_starbreaker_closeup(t):
+    """The close-up at 95% size, still standing on the bottom of the screen."""
+    global screen
+    real, layer = screen, pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    screen = layer
+    try:
+        draw_starbreaker_portrait(t)
+    finally:
+        screen = real
+    small = pygame.transform.scale(layer, (WIDTH * 95 // 100, HEIGHT * 95 // 100))
+    screen.blit(small, small.get_rect(midbottom=(WIDTH // 2, HEIGHT)))
+
+
+def run_starbreaker(level):
+    """The cut scene that wipes out the whole level. Returns False if the window is closed."""
+    foes = [[random.randint(50, WIDTH - 50), random.randint(70, 250), random.randint(230, 300), random.randint(0, 2)]
+            for _ in range(min(36, 12 + level))]  # x, y, when it blows up, look
+    mid = WIDTH // 2
+    for t in range(400):
+        play_music("boss")
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+        screen.fill((12, 8, 34))
+        for i in range(90):
+            draw_star((i * 137) % WIDTH, (i * 89 + t * (2 + i % 3)) % HEIGHT, 1 + (i % 9 == 0))
+        for fx, fy, boom_at, look in foes:
+            if t < boom_at:
+                draw_wasp(int(fx + math.sin(t / 20 + fy) * 8), fy, look, t)
+            elif t < boom_at + 22:
+                age = t - boom_at
+                pixel_burst(fx, fy, 10 + age * 2, (255, 120, 50))
+                if age == 0:
+                    sfx("boom")
+        if t < 80:  # the three pieces circle your ship and close in
+            draw_ship(mid, 470)
+            for i in range(3):
+                angle = t / 12 + i * math.tau / 3
+                reach = 120 * (1 - t / 80)
+                draw_artifact(int(mid + math.cos(angle) * reach), int(470 + math.sin(angle) * reach), 18)
+        elif t < 100:
+            plain["circle"](screen, (170, 255, 240), (mid, 470), (t - 80) * 14)
+        else:
+            k = min(1, (t - 100) / 70)
+            if t < 200:  # the close-up
+                pixelated(lambda: draw_starbreaker_closeup(t))
+            else:
+                pixelated(lambda: draw_starbreaker(mid, 470, k, t))
+            if t == 100:
+                sfx("power")
+            if 200 <= t < 310:  # nova beam from the core
+                for width, color in ((130, (70, 90, 200)), (80, (110, 240, 220)), (34, (255, 255, 255))):
+                    sweep = math.sin((t - 200) / 110 * math.tau) * 250
+                    pygame.draw.line(screen, color, (mid, 462), (mid + sweep, 40), int(width + math.sin(t) * 6))
+                pixelated(lambda: draw_starbreaker(mid, 470, k, t))
+                if t == 200:
+                    sfx("missile")
+        if t < 100:
+            message_line("The three artifacts awaken!", 60)
+        elif t < 200:
+            message_line("STARBREAKER!", 40)
+        elif t >= 320:
+            message_line(f"Level {level} cleared!", HEIGHT // 3)
+        pygame.display.flip()
+        clock.tick(60)
+    fingers.clear()
+    return True
+
+
+def gun_positions():
+    """Where your lasers fire from: you, plus your mirror-image clone."""
+    return [player_x, WIDTH - player_x] if active["N Clone"] else [player_x]
+
+
+def draw_ladder(ladder, my_place, score):
+    """Game over: the top ten, with this run highlighted."""
+    shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    shade.fill((14, 6, 30, 225))
+    screen.blit(shade, (0, 0))
+
+    def write(text, use, color, **where):
+        label = use.render(text, True, color)
+        screen.blit(label, label.get_rect(**where))
+
+    small = ToonFont(None, 26)
+    write("Game over!", title_font, PINK, center=(WIDTH // 2, 45))
+    write(f"Your score: {score}    Level: {level_of(score)}", font, (255, 255, 255), center=(WIDTH // 2, 92))
+    write("Top scores", font, MINT, center=(WIDTH // 2, 135))
+    for row in range(10):
+        y = 175 + row * 36
+        mine = row == my_place
+        glass_button((40, y - 16, WIDTH - 80, 33), "", SUN if mine else PLUM, lit=mine)
+        color = SUN if mine else (255, 255, 255)
+        write(f"{row + 1}", small, color, midright=(84, y))
+        if row < len(ladder):
+            entry = ladder[row]
+            write(f"{entry['score']}", small, color, midright=(208, y))
+            write(f"Lvl {entry['level']}", small, color, midleft=(228, y))
+            write(entry["pilot"].split()[0], small, color, midright=(WIDTH - 60, y))
+        else:
+            write("-", small, (140, 130, 170), midright=(208, y))
+    glass_button((90, 560, 200, 52), "restart", MINT, icon=button_icon("R"), lit=True)
+    glass_button((310, 560, 200, 52), "hangar", PINK, icon=button_icon("H"), lit=True)
+
+
+BOSS_FIRST = ["Grim", "Iron", "Solar", "Void", "Frost", "Ember", "Toxic", "Storm", "Lunar", "Crimson",
+              "Shadow", "Quartz", "Rust", "Nova", "Hollow", "Thunder", "Amber", "Cobalt", "Dread", "Prism"]
+BOSS_LAST = ["Ravager", "Mantis", "Titan", "Hydra", "Warden", "Maw", "Stinger", "Colossus", "Reaper", "Kraken",
+             "Sentinel", "Devourer", "Crusher", "Phantom", "Behemoth", "Drake", "Widow", "Goliath", "Oracle"]
+BOSS_MOVES = ["weave", "zigzag", "swoop", "hunt", "blink"]
+
+
+def smooth_grid(grid):
+    """Double a letter grid, turning square steps into slopes."""
+    wide, tall = len(grid[0]), len(grid)
+
+    def at(x, y):
+        return grid[y][x] if 0 <= x < wide and 0 <= y < tall else "."
+
+    out = []
+    for y in range(tall):
+        top, low = "", ""
+        for x in range(wide):
+            here, up, down, left, right = at(x, y), at(x, y - 1), at(x, y + 1), at(x - 1, y), at(x + 1, y)
+            top += (left if left == up and left != down and up != right else here)
+            top += (right if up == right and up != left and right != down else here)
+            low += (left if down == left and down != right and left != up else here)
+            low += (right if right == down and right != up and down != left else here)
+        out += [top, low]
+    return out
+
+
+def make_boss(level):
+    """The level number decides the boss's shape, color, name and movement."""
+    rng = random.Random(level * 7919)
+    color = pygame.Color(0)
+    color.hsva = ((level * 67) % 360, 65, 95, 100)
+    dark = pygame.Color(0)
+    dark.hsva = ((level * 67) % 360, 75, 55, 100)
+    half = []
+    for y in range(11):  # build the left half, then mirror it
+        reach = rng.randint(3, 8) if 2 <= y <= 8 else rng.randint(1, 8)
+        row = ["."] * (8 - reach) + ["a" if rng.random() < 0.7 else "b" for _ in range(reach)]
+        if rng.random() < 0.3:
+            row[rng.randrange(8)] = "b"  # a spike or a notch
+        half.append(row)
+    for y in (4, 5):  # eyes
+        half[y][4:8] = ["b", "w", "w" if y == 4 else "k", "a"]
+    half[8][6:8] = ["k", "k"]  # mouth
+    grid = ["".join(row + row[::-1]) for row in half]
+    grid = smooth_grid(smooth_grid(grid))  # four times as fine, with the stair steps rounded off
+
+    def shaded(x, y):
+        letter = grid[y][x]
+        if letter not in "ab":
+            return letter
+
+        def open_at(dx, dy):
+            return not (0 <= x + dx < len(grid[0]) and 0 <= y + dy < len(grid)) or grid[y + dy][x + dx] == "."
+
+        if open_at(0, -1) or open_at(-1, 0) or open_at(0, -2):  # lit from the top left
+            return "l" if letter == "a" else "a"
+        if open_at(0, 1) or open_at(1, 0) or open_at(0, 3):
+            return "b" if letter == "a" else "d"
+        if letter == "a" and y % 9 == 0 and y > 22:  # plating lines
+            return "b"
+        return letter
+
+    art = pixel_sprite(["".join(shaded(x, y) for x in range(len(grid[0]))) for y in range(len(grid))],
+                       {"a": color, "b": dark, "w": (255, 255, 255), "k": (25, 12, 40),
+                        "l": shade_of(color, 1.55), "d": shade_of(dark, 0.6)})
+    health = BOSS_HEALTH + min(level, 45)
+    return {"x": WIDTH / 2, "y": -60.0, "side": 1.0, "health": health, "max": health, "t": 0,
+            "art": art, "color": color, "move": BOSS_MOVES[(level - 1) % len(BOSS_MOVES)],
+            "name": f"{rng.choice(BOSS_FIRST)} {rng.choice(BOSS_LAST)}"}
+
+
+def move_boss(boss, player_x, slow):
+    """Each boss creeps down the screen in its own way."""
+    boss["t"] += 1
+    t, move = boss["t"], boss["move"]
+    boss["y"] += (1.5 if boss["y"] < 130 else BOSS_SPEED) * slow
+    if move == "weave":
+        boss["x"] += boss["side"] * slow
+    elif move == "zigzag":
+        boss["x"] += boss["side"] * 2.2 * slow
+        if t % 70 == 0:
+            boss["side"] *= -1
+    elif move == "swoop":
+        boss["x"] += boss["side"] * 1.3 * slow
+        if boss["y"] > 110:
+            boss["y"] += math.sin(t / 28) * 1.4 * slow
+    elif move == "hunt":
+        boss["x"] += max(-1.1, min(1.1, player_x - boss["x"])) * slow
+    elif move == "blink" and t % 150 == 0:
+        boss["x"] = random.randint(100, WIDTH - 100)
+    if not 80 <= boss["x"] <= WIDTH - 80:
+        boss["x"] = max(80, min(WIDTH - 80, boss["x"]))
+        boss["side"] *= -1
+
+
+STORE_X, STORE_Y = WIDTH // 2, 440  # where the trade ship waits inside the wormhole
+STORE = [("Extra life", 30), ("Skill point", 40), ("Recharge abilities", 10), ("Rapid laser 20s", 15)]
+def draw_trader(t):
+    """A travelling shop: a glass dome for the shopkeeper, a striped awning, goods and two thrusters."""
+    bob = math.sin(t / 20) * 4
+
+    def paint(art, c):
+        def part(color, points):
+            points = [(c + x, c + y) for x, y in points]
+            plain["polygon"](art, color, points)
+            plain["polygon"](art, INK, points, 1)
+
+        hull = (116, 92, 176)
+        for side in (-1, 1):  # thrusters and their flames
+            flame = 3 + (t // 4 + side) % 3
+            art.fill((255, 130, 60), (c + side * 17 - 2, c + 16, 5, flame + 2))
+            art.fill((255, 230, 120), (c + side * 17 - 1, c + 16, 3, flame))
+            slab(art, (150, 156, 190), c + side * 17 - 4, c + 10, 9, 7)
+        part(shade_of(hull, 0.8), [(-26, 0), (-33, 7), (-33, 12), (-24, 10)])  # side fins
+        part(shade_of(hull, 0.8), [(25, 0), (32, 7), (32, 12), (23, 10)])
+        part(hull, [(-27, -2), (27, -2), (23, 10), (14, 14), (-14, 14), (-23, 10)])
+        art.fill(shade_of(hull, 1.35), (c - 25, c - 1, 51, 2))
+        art.fill(shade_of(hull, 0.68), (c - 18, c + 10, 37, 2))
+        part((110, 225, 255), [(-12, -12), (-9, -20), (-3, -24), (3, -24), (9, -20), (12, -12)])  # dome
+        art.fill((215, 250, 255), (c - 7, c - 20, 3, 5))
+        slab(art, (90, 200, 130), c - 4, c - 19, 9, 8)  # the shopkeeper
+        for x in (-2, 2):
+            art.fill((255, 255, 255), (c + x - 1, c - 17, 2, 2))
+            art.fill(INK, (c + x, c - 16, 1, 1))
+        art.fill(INK, (c - 1, c - 13, 3, 1))
+        for i in range(8):  # striped awning with a scalloped edge
+            color = (255, 90, 160) if i % 2 == 0 else (250, 248, 255)
+            x = c - 24 + i * 6
+            art.fill(color, (x, c - 12, 6, 7))
+            art.fill(color, (x + 1, c - 5, 4, 2))
+            art.fill(shade_of(color, 0.75), (x + 5, c - 12, 1, 7))
+        art.fill(INK, (c - 24, c - 13, 48, 1))
+        art.fill((38, 24, 66), (c - 22, c - 2, 45, 7))  # the counter
+        for i, color in enumerate(((255, 214, 80), (120, 230, 150), (110, 200, 255), (255, 120, 110))):
+            slab(art, color, c - 19 + i * 11, c - 1, 6, 6)
+            art.fill((255, 255, 255), (c - 18 + i * 11, c, 2, 1))
+        slab(art, (186, 150, 100), c - 25, c + 4, 51, 4)
+        for i in range(7):  # running lights
+            lit = (t // 12 + i) % 3 == 0
+            art.fill((255, 240, 150) if lit else (130, 104, 60), (c - 18 + i * 6, c + 11, 2, 2))
+
+    pixel_blit(STORE_X, STORE_Y + bob, 105, paint)
+    label = ToonFont(None, 26).render("Trade ship", True, (255, 220, 80))
+    screen.blit(label, label.get_rect(center=(STORE_X, STORE_Y - 88 + bob)))
+
+
+def buy_item(number):
+    """Spend credits on one thing from the trade ship. Returns what to tell you."""
+    name, price = STORE[number]
+    if extra["credits"] < price:
+        return "Not enough credits"
+    extra["credits"] -= price
+    if number == 0:
+        extra["lives"] += 1
+    elif number == 1:
+        extra["points"] += 1
+    elif number == 2:
+        for ability in ABILITIES:
+            cooldown[ability] = 0
+    else:
+        warp["rapid"] = 1200
+    sfx("power")
+    return f"Bought: {name}"
+
+
+def run_store():
+    """The shop screen. Everything waits while you browse. Returns False if the window is closed."""
+    behind = screen.copy()
+    fingers.clear()
+    choice, note = 0, ""
+    while True:
+        for event in menu_events(len(STORE)):
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == MENU_MOVE:
+                choice = (choice + event.step) % len(STORE)
+                continue
+            if event.type != pygame.KEYDOWN:
+                continue
+            if event.key in (pygame.K_UP, pygame.K_DOWN):
+                choice = (choice + (1 if event.key == pygame.K_DOWN else -1)) % len(STORE)
+            elif event.key in (MENU_PICK, pygame.K_RETURN):
+                note = buy_item(choice)
+            elif pygame.K_1 <= event.key < pygame.K_1 + len(STORE):
+                choice = event.key - pygame.K_1
+                note = buy_item(choice)
+            elif event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK):
+                screen.blit(behind, (0, 0))
+                fingers.clear()
+                return True
+        screen.blit(behind, (0, 0))
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((14, 6, 30, 230))
+        screen.blit(shade, (0, 0))
+
+        def write(text, use, color, y):
+            label = use.render(text, True, color)
+            screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
+
+        write("Trade ship", title_font, MINT, 90)
+        write(f"Credits: {extra['credits']}", font, SUN, 145)
+        for row, (name, price) in enumerate(STORE):
+            icon = (button_icon("ENTER") if row == choice else "") if pad_in_use() else f"key:{row + 1}"
+            glass_button((70, 190 + row * 70, WIDTH - 140, 56), f"{name}  -  {price}",
+                         (AQUA, MINT, PINK, SUN)[row], icon=icon, lit=row == choice, size=30)
+        write(note, font, (255, 255, 255), 500)
+        write("You get 1 credit for every point", ToonFont(None, 26), (200, 190, 240), 560)
+        write(f"{button_label('B') if pad_in_use() else 'Esc'}: leave the shop", ToonFont(None, 26), (255, 255, 255), 600)
+        pygame.display.flip()
+        clock.tick(30)
+
+
+def new_hole():
+    return {"spot": None, "wait": random.randint(900, 1800)}
+
+
+def reset():
+    """Return everything to its starting state."""
+    return WIDTH // 2, [], [new_blob() for _ in range(5)], 0, False
+
+
+player_x, shots, blobs, score, game_over = reset()
+velocity = 0.0
+shown_level, banner_time = 1, 0
+boss, missiles, next_boss = None, [], BOSS_EVERY
+warp = new_warp()
+extra = new_extra()
+beacon, beacon_wait, landing = None, 1500, False
+artifact_note = 0
+hole, infecting = new_hole(), False
+rift, voiding = new_rift(), False
+# ---- Title screen ----
+# our own slanted lettering: each letter is a shape on a grid 6 squares tall, plus an optional hole
+RING = [(1.3, 1.3), (2.7, 1.3), (2.7, 4.7), (1.3, 4.7)]
+ROUND = [(0.7, 0), (4, 0), (4, 5.3), (3.3, 6), (0, 6), (0, 0.7)]
+LETTERS = {
+    "E": ([(0, 0), (4.3, -0.3), (4, 1.3), (1.3, 1.3), (1.3, 2.35), (3.5, 2.35), (3.3, 3.65), (1.3, 3.65),
+           (1.3, 4.7), (4, 4.7), (3.8, 6), (0, 6.4)], []),
+    "T": ([(0, 0), (4.4, -0.4), (4, 1.3), (2.65, 1.3), (2.65, 6.3), (1.35, 6), (1.35, 1.3), (0, 1.3)], []),
+    "H": ([(0, 0), (1.3, 0), (1.3, 2.35), (2.7, 2.35), (2.7, 0), (4, -0.3), (4, 6), (2.7, 6.3),
+           (2.7, 3.65), (1.3, 3.65), (1.3, 6), (0, 6)], []),
+    "M": ([(0, 0), (1.2, 0), (2, 2), (2.8, 0), (4, -0.3), (4, 6), (2.8, 6.3), (2.8, 2.7), (2, 4.4),
+           (1.2, 2.7), (1.2, 6), (0, 6)], []),
+    "V": ([(0, 0), (1.3, 0), (2.1, 3.9), (2.9, 0), (4.3, -0.4), (2.7, 6), (1.3, 6)], []),
+    "O": (ROUND, RING),
+    "I": ([(0, 0), (1.5, -0.3), (1.5, 6), (0, 6.4)], []),
+    "D": ([(0, 0), (3, 0), (4, 1), (4, 5), (3, 6), (0, 6)], RING),
+    "S": ([(0.7, 0), (4.3, -0.3), (4, 1.3), (1.3, 1.3), (1.3, 2.35), (4, 2.35), (4, 5.3), (3.3, 6),
+           (-0.3, 6.3), (0, 4.7), (2.7, 4.7), (2.7, 3.65), (0, 3.65), (0, 0.7)], []),
+    "Q": (ROUND, RING),
+    "U": ([(0, 0), (1.3, 0), (1.3, 4.7), (2.7, 4.7), (2.7, 0), (4, 0), (4, 5.3), (3.3, 6), (0.7, 6), (0, 5.3)], []),
+    "A": ([(0.7, 0), (3.3, 0), (4, 0.7), (4, 6), (2.7, 6), (2.7, 4.2), (1.3, 4.2), (1.3, 6), (0, 6.4), (0, 0.7)],
+          [(1.3, 1.3), (2.7, 1.3), (2.7, 2.9), (1.3, 2.9)]),
+    "R": ([(0, 0), (3.3, 0), (4, 0.7), (4, 3), (3.2, 3.7), (4.4, 6.3), (2.9, 6), (1.9, 3.9), (1.3, 3.9),
+           (1.3, 6), (0, 6.4)], [(1.3, 1.3), (2.7, 1.3), (2.7, 2.6), (1.3, 2.6)]),
+    "N": ([(0, -0.3), (1.4, 0), (2.7, 3), (2.7, 0), (4, 0), (4, 6.3), (2.7, 6), (1.3, 3), (1.3, 6), (0, 6)], []),
+}
+
+
+def make_word(word, size):
+    """Draw a word with a green face, a pink shaded side and a black outline."""
+    wide = {letter: 1.5 if letter == "I" else 4 for letter in word}
+    total = sum(wide.values()) + 0.45 * (len(word) - 1) + 3
+    face = pygame.Surface((int(total * size) + 30, int(8 * size) + 30), pygame.SRCALPHA)
+    x = 0.3
+    for letter in word:
+        shape, hole = LETTERS[letter]
+
+        def place(points):  # lean the letter to the right
+            return [(15 + (x + px + (6 - py) * 0.28) * size, 15 + (py + 0.6) * size) for px, py in points]
+
+        pygame.draw.polygon(face, (255, 255, 255), place(shape))
+        if hole:
+            pygame.draw.polygon(face, (0, 0, 0, 0), place(hole))
+        if letter == "Q":
+            pygame.draw.polygon(face, (255, 255, 255), place([(2.1, 3.8), (3.4, 3.8), (5, 6.9), (3.5, 6.3)]))
+        x += wide[letter] + 0.45
+    mask = pygame.mask.from_surface(face)
+    colors = pygame.Surface(face.get_size(), pygame.SRCALPHA)
+    top, middle, bottom = (210, 255, 150), (70, 235, 60), (15, 150, 55)
+    for y in range(face.get_height()):  # shading from light to deep purple
+        k = min(1, max(0, (y - 15) / (7 * size)))
+        a, b, f = (top, middle, k * 2) if k < 0.5 else (middle, bottom, k * 2 - 1)
+        pygame.draw.line(colors, [int(a[i] + (b[i] - a[i]) * f) for i in range(3)], (0, y), (face.get_width(), y))
+    art = pygame.Surface((face.get_width() + 20, face.get_height() + 20), pygame.SRCALPHA)
+    side = max(5, size // 2)
+    black = mask.to_surface(setcolor=(0, 0, 0, 255), unsetcolor=(0, 0, 0, 0))
+    for step in (side, side // 2, 0):  # black outline around the face and its side
+        for dx, dy in pygame.math.Vector2(1, 0), (-1, 0), (0, 1), (0, -1), (.7, .7), (-.7, -.7), (.7, -.7), (-.7, .7):
+            art.blit(black, (dx * 5 - step // 2 + 10, dy * 5 + step + 2))
+    shadow = mask.to_surface(setcolor=(235, 40, 150, 255), unsetcolor=(0, 0, 0, 0))
+    for step in range(side, 0, -1):
+        art.blit(shadow, (10 - step // 2, step + 2))
+    art.blit(mask.to_surface(setsurface=colors, unsetcolor=(0, 0, 0, 0)), (10, 2))
+    for part in mask.connected_components():
+        edge = part.outline()
+        pygame.draw.lines(art, (0, 0, 0), True, [(px + 10, py + 2) for px, py in edge], 2) if len(edge) > 2 else None
+    return art
+
+
+def load_preview():
+    """Gameplay pictures from intro_video.dat, or an empty list if the file is not there."""
+    try:
+        with zipfile.ZipFile(os.path.join(GAME_FOLDER, "intro_video.dat")) as pack:
+            return [pygame.transform.scale(
+                pygame.image.load(io.BytesIO(pack.read(name)), name).convert(), (WIDTH, HEIGHT))
+                for name in sorted(pack.namelist())]
+    except (OSError, zipfile.BadZipFile, pygame.error):
+        return []
+
+
+def device_prompt(blink):
+    """The bottom of the title screen, matched to whatever you are playing with."""
+    device = pad_type() if pad_in_use() else "Touch" if touch_mode() else "PC"
+    accent = {"PlayStation": (90, 150, 255), "Xbox": (90, 220, 90), "Generic": (255, 210, 80),
+              "Touch": (255, 120, 200), "PC": (200, 200, 230)}[device]
+    panel = pygame.Rect(60, HEIGHT - 160, WIDTH - 120, 140)
+    small = ToonFont(None, 26)
+
+    def write(text, font, color, **where):
+        label = font.render(text, True, color)
+        screen.blit(label, label.get_rect(**where))
+
+    name = {"PlayStation": "PlayStation controller", "Xbox": "Xbox controller", "Generic": "Controller",
+            "Touch": "Touchscreen", "PC": "PC keyboard"}[device]
+    write(name, small, accent, center=(WIDTH // 2, panel.y + 18))
+    if device == "PC":
+        words, icon = "to start", "key:Enter"
+    elif device == "Touch":
+        words, icon = "to start", "key:OK"
+    else:
+        words, icon = "to start", button_icon("ENTER", True)
+    glass_button((150, panel.y + 34, WIDTH - 300, 60), words, accent, icon=icon, lit=blink, size=36)
+    if device == "PC":
+        help_text = "Arrows: move    Space: fire    Esc: settings"
+    elif device == "Touch":
+        help_text = "Arrows: move    FIRE: shoot    SET: settings"
+    else:
+        help_text = f"Stick: move    {button_label('A')}: fire    {button_label('Start')}: settings"
+    write(help_text, small, (220, 220, 240), center=(WIDTH // 2, panel.y + 114))
+
+
+def big_sprite(art):
+    """Give a small drawing the sprites' dark outline, then blow it up into square pixels."""
+    ink = pygame.mask.from_surface(art).to_surface(setcolor=INK, unsetcolor=(0, 0, 0, 0))
+    rim = pygame.mask.from_surface(art).to_surface(setcolor=(176, 138, 220), unsetcolor=(0, 0, 0, 0))
+    edged = pygame.Surface((art.get_width() + 4, art.get_height() + 4), pygame.SRCALPHA)
+    for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+        edged.blit(rim, (2 + dx, 2 + dy))  # a pale edge, so the black shows against the night
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        edged.blit(ink, (2 + dx, 2 + dy))
+    edged.blit(art, (2, 2))
+    return pygame.transform.scale(edged, (edged.get_width() * 4.6, edged.get_height() * 4.6))
+
+
+def sleeping_dragon(breath):
+    """Our pink, black and green dragon, curled up with its chin on its paws. breath is 0 or 1."""
+    art = pygame.Surface((64, 34), pygame.SRCALPHA)
+    pink, black, green, deep = (240, 70, 165), (40, 30, 50), (80, 225, 100), (38, 140, 70)
+    oval, poly, line = plain["ellipse"], plain["polygon"], pygame.draw.line
+    for points, color, thick in (([(44, 27), (55, 29), (61, 25)], black, 5), ([(55, 29), (61, 25), (60, 20)], black, 3)):
+        pygame.draw.lines(art, color, False, points, thick)  # the tail curls round
+    poly(art, pink, [(59, 21), (63, 17), (63, 23)])
+    oval(art, black, (18, 13 - breath, 34, 20 + breath))  # body
+    for x, y in ((24, 15), (30, 13), (36, 13), (42, 15)):
+        poly(art, green, [(x, y - breath), (x + 3, y - 5 - breath), (x + 6, y - breath)])
+    poly(art, deep, [(28, 20 - breath), (46, 7 - breath), (54, 22), (48, 19), (43, 24), (38, 20), (33, 25)])
+    poly(art, green, [(30, 19 - breath), (45, 9 - breath), (43, 19), (38, 17), (34, 21)])
+    line(art, pink, (28, 20 - breath), (46, 7 - breath), 2)  # folded wing
+    for x in range(26, 46, 4):
+        art.fill(pink, (x, 28, 3, 2))  # belly plates
+    face = (84, 58, 108)  # a shade lighter than the body, so the head reads on its own
+    for x in (14, 20):
+        poly(art, INK, [(x - 1, 21), (x + 10, 8), (x + 7, 23)])
+        poly(art, pink, [(x, 20), (x + 8, 11), (x + 5, 22)])  # horns
+    for box in ((5, 17, 20, 16), (0, 23, 15, 10)):  # skull and snout, ringed in ink
+        oval(art, INK, (box[0] - 1, box[1] - 1, box[2] + 2, box[3] + 2))
+    oval(art, face, (5, 17, 20, 16))
+    oval(art, face, (0, 23, 15, 10))
+    poly(art, green, [(8, 19), (11, 14), (14, 18)])
+    poly(art, green, [(19, 22), (26, 21), (21, 25)])  # ear frill
+    line(art, green, (9, 22), (15, 23), 2)  # brow
+    line(art, INK, (9, 25), (11, 26), 1)  # shut eye
+    line(art, INK, (11, 26), (14, 25), 1)
+    art.fill(INK, (2, 26, 2, 2))  # nostril
+    line(art, pink, (1, 30), (12, 30), 1)  # mouth
+    art.fill((245, 245, 235), (4, 31, 1, 2))  # one little fang
+    oval(art, green, (14, 28, 10, 6))  # paw
+    art.fill(deep, (17, 32, 1, 2))
+    art.fill(deep, (20, 32, 1, 2))
+    return big_sprite(art)
+
+
+def sleeping_monk(breath):
+    """A monk in black robes with a big round afro, dozing where he sits."""
+    art = pygame.Surface((28, 34), pygame.SRCALPHA)
+    robe, fold, light = (34, 28, 46), (16, 12, 24), (82, 70, 108)
+    skin, shade, shine = (146, 92, 62), (106, 64, 44), (174, 116, 80)
+    hair, curl = (40, 26, 24), (84, 58, 48)
+    oval, poly, line = plain["ellipse"], plain["polygon"], pygame.draw.line
+    oval(art, robe, (2, 24, 25, 9))  # crossed legs
+    poly(art, robe, [(8, 17 - breath), (20, 17 - breath), (24, 28), (4, 28)])
+    line(art, light, (8, 19), (6, 27), 1)
+    line(art, fold, (14, 18), (12, 27), 2)
+    line(art, light, (15, 17 - breath), (20, 26), 1)
+    oval(art, skin, (11, 25, 7, 4))  # folded hands
+    line(art, shade, (14, 25), (14, 28), 1)
+    oval(art, hair, (3, breath, 21, 17))  # the afro, behind the face
+    for x, y in ((3, 5), (4, 2), (8, 0), (13, 0), (18, 1), (21, 4), (22, 9), (4, 11), (20, 12)):
+        oval(art, hair, (x - 1, y + breath, 5, 5))  # a bumpy edge
+    for x, y in ((7, 3), (11, 2), (16, 3), (20, 6), (5, 7), (13, 4), (9, 5), (18, 8), (6, 11)):
+        art.fill(curl, (x, y + breath, 1, 1))
+    oval(art, skin, (8, 7 + breath, 11, 12))  # bowed face
+    art.fill(shine, (10, 9 + breath, 3, 1))
+    line(art, fold, (10, 12 + breath), (12, 12 + breath), 1)  # shut eyes
+    line(art, fold, (15, 12 + breath), (17, 12 + breath), 1)
+    art.fill(shade, (13, 14 + breath, 2, 1))
+    line(art, shade, (12, 16 + breath), (15, 16 + breath), 1)
+    for x in (7, 19):
+        art.fill(shade, (x, 12 + breath, 1, 3))  # ears
+    return big_sprite(art)
+
+
+def shadow_form(image, foot, floor, age, fade):
+    """Rise out of the letters as a wavering shadow with smoke, then turn solid. age counts frames."""
+    rise = min(1.0, age / 50)
+    solid = max(0.0, min(1.0, (age - 55) / 45))  # colour comes through once it has risen
+    box = image.get_rect(midbottom=(foot, floor + int(34 * (1 - rise) ** 2)))
+    smoke = 1 - solid * 0.8
+    dice = random.Random(foot)
+    for _ in range(34):  # square wisps of smoke curling upward
+        start, speed, reach = dice.random(), dice.uniform(0.008, 0.016), dice.uniform(-0.55, 0.55)
+        k = (start + age * speed) % 1
+        size = 4 * max(1, round((1 - k) * 4))
+        puff = pygame.Surface((size, size), pygame.SRCALPHA)
+        puff.fill((*dice.choice(((20, 6, 34), (62, 28, 96), (110, 70, 160))), int(210 * (1 - k) * rise * smoke * fade)))
+        screen.blit(puff, (foot + reach * box.width + math.sin(age / 9 + start * 9) * 10, floor - 8 - k * box.height))
+    shade = pygame.mask.from_surface(image).to_surface(setcolor=(24, 8, 40, 255), unsetcolor=(0, 0, 0, 0))
+    edge = pygame.mask.from_surface(image).to_surface(setcolor=(122, 74, 180, 255), unsetcolor=(0, 0, 0, 0))
+    wave = 14 * (1 - solid)
+    for part, shift, light in ((edge, -5, 170), (edge, 5, 170), (shade, 0, 235)):
+        part.set_alpha(int(light * rise * (1 - solid) * fade))
+        for y in range(0, box.height, 5):  # thin slices that sway, like something not quite there
+            screen.blit(part, (box.x + shift + math.sin(age / 6 + y / 17) * wave, box.y + y), (0, y, box.width, 5))
+    image.set_alpha(int(255 * solid * fade))
+    screen.blit(image, box)
+
+
+def splash():
+    """The maker's card. The void monster speaks DETH MEDIA, then two sleepers turn up on top of it.
+    Any key or click skips it."""
+    words = (make_word("DETH", 22), make_word("MEDIA", 18))
+    homes = ((WIDTH // 2, 290), (WIDTH // 2, 440))
+    roof = homes[0][1] - words[0].get_height() // 2 + words[0].get_bounding_rect().top + 14
+    stars = [[random.randrange(WIDTH), random.randrange(HEIGHT), random.randint(1, 3)] for _ in range(70)]
+    spoken, arrive = 70, 172  # the sleepers turn up half a second after the words are out (at 142)
+    sfx("missile")
+    for t in range(420):  # seven seconds
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if t > 20 and event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                return True
+        screen.fill((12, 4, 28))
+        for star in stars:
+            star[1] = (star[1] + star[2]) % HEIGHT
+            pygame.draw.circle(screen, (150, 120, 220), star[:2], star[2])
+        opening = max(0.0, min(1.0, t / 24, (200 - t) / 30))  # the void tears open, and shuts behind the monster
+        out_of_it = max(0.0, min(1.0, (t - 18) / 36)) - max(0.0, min(1.0, (t - 140) / 34))
+        if opening:
+            draw_void_rift(WIDTH // 2, 515, 30 + 200 * opening, t)
+        if out_of_it > 0:
+            gape = max(0.0, min(1.0, (t - 46) / 18, (156 - t) / 20))
+            size = out_of_it * out_of_it * (3 - 2 * out_of_it)
+            draw_rift_maw(WIDTH // 2, 515 + 25 * size, 0.08 + 0.92 * size, gape, t)
+        pixelize(screen)
+        own_pixels.append(1)  # the words and sleepers go on afterwards
+        fade = max(0.0, min(1.0, (420 - t) / 36))
+        for i, (word, home) in enumerate(zip(words, homes)):
+            out = max(0.0, min(1.0, (t - spoken - i * 22) / 50))
+            if not out:
+                continue
+            ease = 1 - (1 - out) ** 3
+            size = (max(1, int(word.get_width() * (0.08 + 0.92 * ease))),
+                    max(1, int(word.get_height() * (0.08 + 0.92 * ease))))
+            image = pygame.transform.smoothscale(word, size)
+            image.set_alpha(int(255 * fade))
+            where = (WIDTH // 2, 570 + (home[1] - 570) * ease - math.sin(out * math.pi) * 40)
+            screen.blit(image, image.get_rect(center=where))
+        if t >= arrive:
+            breath = (t // 45) % 2
+            light = int(255 * max(0.0, min(fade, (t - arrive - 80) / 20)))  # the Z's wait until they are solid
+            for image, foot in ((sleeping_dragon(breath), 222), (sleeping_monk(breath), 434)):
+                shadow_form(image, foot, roof + 14, t - arrive, fade)
+            for foot, lift in ((96, 108), (446, 138)):
+                for k in range(3):
+                    age = ((t - arrive) + k * 30) % 90
+                    z = pygame.Surface((22, 22), pygame.SRCALPHA)
+                    side = 8 + age // 12
+                    for color, shift in ((INK, 2), ((150, 255, 170), 0)):
+                        pygame.draw.lines(z, color, False, [(2 + shift, 2 + shift), (side + shift, 2 + shift),
+                                          (2 + shift, side + shift), (side + shift, side + shift)], 3)
+                    z.set_alpha(int(light * (1 - age / 90)))
+                    screen.blit(z, (foot + age // 3, roof - lift - age // 2))
+        pygame.display.flip()
+        clock.tick(60)
+    return True
+
+
+def show_title():
+    global on_title
+    on_title = True
+    combo_held.clear()
+    keep_going = title_screen()
+    on_title = False
+    return keep_going
+
+
+def title_screen():
+    """Play the preview behind the title until you press start. Returns False to quit."""
+    screen.fill((12, 4, 28))
+    message_line("Loading...", HEIGHT // 2)
+    pygame.display.flip()
+    frames = load_preview()
+    name, second = make_word("VOID", 22), make_word("SQUADRON", 13)
+    shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    for y in range(HEIGHT):  # only a light tint behind the title and prompt, so the footage stays vivid
+        dim = 70 - y // 5 if y < 340 else y - 560
+        pygame.draw.line(shade, (20, 0, 45, max(0, min(90, dim))), (0, y), (WIDTH, y))
+    stars = [[random.randrange(WIDTH), random.randrange(HEIGHT), random.randint(1, 4)] for _ in range(90)]
+    t = 0
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                sfx("missile")
+                title_wall.clear()
+                return True
+        play_music("calm")
+        if frames:  # about 15 pictures a second, with a soft blend between scenes of 60
+            number, inside = (t // 4) % len(frames), (t // 4) % 60
+            screen.blit(frames[number], (0, 0))
+            title_wall[:] = [frames[(number + ahead) % len(frames)] for ahead in (120, 240)]
+            if inside < 8 and t // 4 >= 60:
+                old = frames[number - inside - 1]
+                old.set_alpha(255 - inside * 32)
+                screen.blit(old, (0, 0))
+                old.set_alpha(None)
+        else:
+            screen.fill((12, 4, 28))
+            for star in stars:
+                star[1] = (star[1] + star[2]) % HEIGHT
+                pygame.draw.circle(screen, (190, 160, 255), star[:2], star[2] // 2 + 1)
+        screen.blit(shade, (0, 0))
+        device_prompt(t % 60 < 42)
+        pixelize(screen)
+        own_pixels.append(1)  # the title goes on afterwards, so it keeps its own smooth look
+        bob = math.sin(t / 35) * 4
+        screen.blit(name, name.get_rect(midtop=(WIDTH // 2, 18 + bob)))
+        screen.blit(second, second.get_rect(midtop=(WIDTH // 2, 172 + bob)))
+        t += 1
+        pygame.display.flip()
+        clock.tick(60)
+
+
+in_hangar = True
+make_audio()
+apply_audio()
+last_score = 0
+beam_target = None
+blown_up = False
+ladder, my_place = None, None
+slow = 1  # enemy speed multiplier, lowered by the Slow ability
+current_sector = 0
+running = splash() and show_title()
+
+# 2. The game loop: input, update, draw
+while running:
+    try:
+        # --- Input ---
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            if in_hangar:
+                if event.type == pygame.KEYDOWN:
+                    for key, part, options in ((pygame.K_1, "hull", HULLS),
+                                               (pygame.K_2, "color", COLORS),
+                                               (pygame.K_3, "engine", ENGINES),
+                                               (pygame.K_4, "pilot", PILOTS)):
+                        if event.key == key:
+                            ship[part] = (ship[part] + 1) % len(options)
+                    if event.key == pygame.K_RETURN:
+                        in_hangar = False
+                    saved = load_save() if event.key == pygame.K_5 else None
+                    if saved:  # pick the run up at its last boss battle
+                        player_x, shots, blobs, score, game_over = reset()
+                        score = last_score = saved["score"]
+                        next_boss, boss, missiles, velocity = saved["next_boss"], None, [], 0.0
+                        extra = dict(new_extra(), **saved["extra"])
+                        extra["skills"] = set(extra["skills"])
+                        ship.update(saved["ship"])
+                        warp = new_warp()
+                        hole, infecting = new_hole(), False
+                        rift, voiding = new_rift(), False
+                        beacon, beacon_wait, landing = None, 1500, False
+                        shown_level, banner_time = level_of(score), 0
+                        current_sector = sector_number(score)
+                        for name in ABILITIES:
+                            active[name] = cooldown[name] = 0
+                        in_hangar = False
+                continue  # ignore game controls while in the hangar
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_t and not game_over and not warp["mode"]:
+                extra["open"] = not extra["open"]
+                continue
+            if extra["open"]:
+                if event.type == pygame.KEYDOWN and pygame.K_1 <= event.key <= pygame.K_9:
+                    buy(event.key - pygame.K_0 + extra["page"] * 9, score)
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
+                    extra["page"] = (extra["page"] + 1) % 3
+                continue  # the battle is paused
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_h and game_over:
+                in_hangar = True
+                player_x, shots, blobs, score, game_over = reset()
+                velocity = 0.0
+                shown_level, banner_time = 1, 0
+                boss, missiles, next_boss = None, [], BOSS_EVERY
+                warp = new_warp()
+                hole, infecting = new_hole(), False
+                rift, voiding = new_rift(), False
+                extra = new_extra()
+                beacon, beacon_wait, landing = None, 1500, False
+                for name in ABILITIES:
+                    active[name] = cooldown[name] = 0
+            if warp["mode"] in ("enter", "leave"):
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+                    warp["timer"] = 180  # skip the cut scene
+                continue
+            if (event.type == pygame.KEYDOWN and warp["mode"] == "bonus" and event.key == pygame.K_UP
+                    and abs(player_x - STORE_X) < 70):
+                if not run_store():
+                    running = False
+                velocity = 0.0
+                continue
+            if warp["mode"] == "bonus" and not game_over and (
+                    (event.type == pygame.KEYDOWN and event.key in (pygame.K_w, pygame.K_g))
+                    or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                        and WARP_OUT_BUTTON.collidepoint(to_game(*event.pos)))):
+                warp.update(mode="leave", timer=0)
+                shots = []
+                continue
+            if event.type == pygame.KEYDOWN and warp["mode"] == "bonus" and event.key != pygame.K_SPACE:
+                continue  # abilities are switched off inside the wormhole
+            if (event.type == pygame.KEYDOWN and event.key == pygame.K_UP and not game_over
+                    and warp["portal"] and abs(player_x - warp["portal"][0]) < 60):
+                warp.update(mode="enter", timer=0, portal=None)
+                shots, velocity = [], 0.0
+            if (event.type == pygame.KEYDOWN and event.key == pygame.K_DOWN and not game_over
+                    and not warp["mode"] and beacon and abs(player_x - beacon[0]) < 60):
+                landing = True
+            if (event.type == pygame.KEYDOWN and event.key == pygame.K_UP and not game_over
+                    and not warp["mode"] and rift["spot"] and abs(player_x - rift["spot"][0]) < 60):
+                voiding = True
+            if (event.type == pygame.KEYDOWN and event.key == pygame.K_UP and not game_over
+                    and not warp["mode"] and hole["spot"] and abs(player_x - hole["spot"][0]) < 60):
+                infecting = True
+            if not game_over and not warp["mode"] and (
+                    (event.type == pygame.KEYDOWN and event.key == pygame.K_k)
+                    or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                        and SHOW_BUTTONS and SAVE_BUTTON.collidepoint(to_game(*event.pos)))):
+                sleep_requested = True
+            if extra["artifacts"] >= ARTIFACTS_NEEDED and not game_over and not warp["mode"] and (
+                    (event.type == pygame.KEYDOWN and event.key == pygame.K_g)
+                    or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                        and STARBREAKER_BUTTON.collidepoint(to_game(*event.pos)))):
+                starbreaker_requested = True
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_SPACE and not game_over:
+                    if not shots or shots[0][1] <= BEAM_TIME - (9 if warp["rapid"] else BEAM_GAP - (6 if 1 in extra["skills"] else 0)):
+                        # each beam is [lean, time left]
+                        leans = [-0.25, 0, 0.25] if active["Z Triple"] else [0]
+                        # aim assist: bend the beam onto the closest enemy that is almost in line
+                        nose = HEIGHT - 70
+                        near = [e for e in ([boss] if boss else blobs)
+                                if 0 < e["y"] < nose - 30 and abs(e["x"] - player_x) < AIM_ASSIST]
+                        beam_target = None
+                        if near:
+                            e = max(near, key=lambda e: e["y"])
+                            beam_target = (e["x"], e["y"])
+                            aim = (e["x"] - player_x) / (nose - e["y"])
+                            leans = [lean + aim for lean in leans]
+                        shots = [[lean, BEAM_TIME] for lean in leans]
+                        sfx("laser")
+                if event.type == pygame.KEYDOWN and not game_over:
+                    for name, ability in ABILITIES.items():
+                        if event.key == ability["key"] and cooldown[name] == 0:
+                            active[name] = int(ability["lasts"] * (1.5 if 5 in extra["skills"] else 1))
+                            cooldown[name] = int(ability["recharge"] * (0.75 if 4 in extra["skills"] else 1))
+                            if name == "N Clone":
+                                if 10 in extra["skills"]:
+                                    cooldown[name] //= 2
+                                if 11 in extra["skills"]:
+                                    active[name] = int(active[name] * 1.5)
+                            if name == "B Missile" and 12 in extra["skills"] and active["N Clone"]:
+                                missiles += [[WIDTH - player_x, HEIGHT - 60, side, -3] for side in (-4, 4)]
+                            sfx("missile" if name == "B Missile" else "power")
+                            if name == "B Missile":
+                                # each missile is [x, y, sideways speed, up speed]
+                                missiles += [[player_x, HEIGHT - 60, side, -3] for side in ((-9, -6, -2, 2, 6, 9) if 6 in extra["skills"] else (-6, -2, 2, 6))]
+                if event.key == pygame.K_r and game_over:
+                    player_x, shots, blobs, score, game_over = reset()
+                    velocity = 0.0
+                    shown_level, banner_time = 1, 0
+                    boss, missiles, next_boss = None, [], BOSS_EVERY
+                    warp = new_warp()
+                    hole, infecting = new_hole(), False
+                    rift, voiding = new_rift(), False
+                    extra = new_extra()
+                    beacon, beacon_wait, landing = None, 1500, False
+                    for name in ABILITIES:
+                        active[name] = cooldown[name] = 0
+
+        if not game_over and not in_hangar:
+            # --- Missiles steer toward the nearest target ---
+            targets = [boss] if boss else [b for b in blobs if b["y"] > 0]
+            for m in missiles[:]:
+                if targets:
+                    t = min(targets, key=lambda t: math.hypot(t["x"] - m[0], t["y"] - m[1]))
+                    dist = math.hypot(t["x"] - m[0], t["y"] - m[1]) or 1
+                    m[2] += (t["x"] - m[0]) / dist * 0.8
+                    m[3] += (t["y"] - m[1]) / dist * 0.8
+                    m[2] *= 0.92
+                    m[3] *= 0.92
+                    if dist < (55 if boss else 24):
+                        missiles.remove(m)
+                        if boss:
+                            boss["health"] -= 4 if 16 in extra["skills"] else 2
+                        else:
+                            t.update(new_blob())
+                            targets.remove(t)
+                            score += 1
+                        continue
+                m[0] += m[2]
+                m[1] += m[3]
+                if not -50 < m[1] < HEIGHT + 50:
+                    missiles.remove(m)
+
+            # --- Boss movement and damage ---
+            if boss:
+                move_boss(boss, player_x, slow)
+                up = HEIGHT - 70 - boss["y"]
+                for lean, time_left in shots:
+                    if time_left == BEAM_TIME - 1 and min(abs(boss["x"] - gx - lean * up) for gx in gun_positions()) < 65:
+                        boss["health"] -= 2 if 2 in extra["skills"] else 1
+                if active["V Light"] and abs(boss["x"] - player_x) < 110:
+                    boss["health"] -= 0.24 if 17 in extra["skills"] else 0.12
+                if boss["y"] > HEIGHT - 110:
+                    if active["C Shield"]:
+                        boss["y"] = 130  # the shield shoves it back
+                        active["C Shield"] = 0
+                    else:
+                        game_over = True
+                if boss["health"] <= 0:
+                    boss = None
+                    score = max(score + POINTS_PER_LEVEL - BOSS_AT, next_boss * POINTS_PER_LEVEL)  # on to the next level
+                    next_boss = min(MAX_LEVEL, -(-level_of(score) // BOSS_EVERY) * BOSS_EVERY)  # the next 3rd level
+
+        while score >= extra["next_life"]:
+            extra["lives"] += 1
+            extra["next_life"] += 40 if 9 in extra["skills"] else LIFE_EVERY
+
+        if not game_over:
+            blown_up = False
+        elif not blown_up:  # explode once, whether or not a spare life saves you
+            blown_up = True
+            if not explode(WIDTH // 2, 430):
+                break
+
+        if game_over and (warp["spare"] or extra["lives"]):  # use up a life
+            if warp["spare"]:
+                warp["spare"] = 0
+            else:
+                extra["lives"] -= 1
+            game_over = False
+            sfx("hurt")
+            blobs = [new_blob() for _ in range(5)]
+            if boss:
+                boss["y"] = 130
+
+        play_music("calm" if in_hangar or warp["mode"] or extra["open"] else "boss" if boss else "battle")
+        if score > last_score:
+            extra["credits"] += score - last_score
+            sfx("boom")
+        last_score = score
+
+        if in_hangar:
+            draw_hangar()
+            pygame.display.flip()
+            clock.tick(60)
+            continue
+
+        if extra["open"]:
+            draw_tree(score)
+            pygame.display.flip()
+            clock.tick(60)
+            continue
+
+        # --- Inside the wormhole (the main battle is paused) ---
+        if warp["mode"] and not game_over:
+            warp["timer"] += 1
+            if warp["mode"] == "enter":
+                draw_cutscene(warp["timer"], "Entering the wormhole...")
+                if warp["timer"] >= 180:
+                    kinds = random.sample(["Recharge", "Rapid laser", "Spare hull"], 3)
+                    warp.update(mode="bonus", timer=0, message="",
+                                items=[{"kind": k, "x": 120 + i * 180 + random.randint(-40, 40),
+                                        "y": random.randint(120, 350), "found": False}
+                                       for i, k in enumerate(kinds)])
+            elif warp["mode"] == "leave":
+                draw_cutscene(warp["timer"], "Returning to battle...")
+                if warp["timer"] >= 180:
+                    warp.update(mode=None, wait=1800)
+            else:
+                keys = pygame.key.get_pressed()
+                velocity += (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * ENGINES[ship["engine"]][1]
+                velocity *= ENGINES[ship["engine"]][2]
+                player_x = max(25, min(WIDTH - 25, player_x + velocity))
+                space_backdrop((30, 5, 50))
+                draw_portal(WIDTH // 2, 250, 260, warp["timer"])
+                draw_trader(warp["timer"])
+                if abs(player_x - STORE_X) < 70:
+                    hint = font.render(f"Press {key_name('UP')} to shop", True, (255, 255, 255))
+                    screen.blit(hint, hint.get_rect(center=(STORE_X, STORE_Y + 62)))
+                for item in warp["items"][:]:
+                    if not item["found"]:
+                        if any(t > 0 and abs(item["x"] - player_x - lean * (HEIGHT - 70 - item["y"])) < 30 for lean, t in shots):
+                            item["found"] = True
+                        elif warp["timer"] % 90 < 10:  # a faint glint gives a clue
+                            draw_star(item["x"], item["y"], 2, (255, 255, 255))
+                        continue
+                    item["y"] += 2.5
+                    draw_orb(item["x"], item["y"], 18, (255, 200, 60))
+                    label = font.render(item["kind"], True, (255, 255, 255))
+                    screen.blit(label, label.get_rect(center=(item["x"], item["y"] - 30)))
+                    if item["y"] > HEIGHT - 60 and abs(item["x"] - player_x) < 45:
+                        if item["kind"] == "Recharge":
+                            for name in ABILITIES:
+                                cooldown[name] = 0
+                        elif item["kind"] == "Rapid laser":
+                            warp["rapid"] = 1200
+                        else:
+                            warp["spare"] = 1
+                        warp["message"] = f"Got {item['kind']}!"
+                        sfx("power")
+                        warp["items"].remove(item)
+                    elif item["y"] > HEIGHT + 20:
+                        item["y"] = 100  # missed it: it drops again
+                for shot in shots:
+                    if shot[1] > 0:
+                        pixel_beam([(player_x, HEIGHT - 70), (player_x + shot[0] * (HEIGHT - 70), 0)], (255, 40, 90))
+                    shot[1] -= 1
+                shots = [b for b in shots if b[1] > BEAM_TIME - BEAM_GAP]
+                draw_ship(int(player_x), HEIGHT - 35)
+                icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:W"
+                glass_button(WARP_OUT_BUTTON, "Warp out", MINT, size=28, lit=True, icon=icon)
+                for row, text in enumerate((warp["message"], f"Credits: {extra['credits']}")):
+                    screen.blit(font.render(text, True, (255, 255, 255)), (10, 10 + row * 28))
+            pygame.display.flip()
+            clock.tick(60)
+            continue
+
+        if sector_number(score) != current_sector:  # a new section of space
+            arriving = sector_number(score) > current_sector  # not after a restart
+            current_sector = sector_number(score)
+            if arriving:
+                play_music("calm")
+                shots, missiles, velocity = [], [], 0.0
+
+        if sleep_requested:  # save, then off to bed
+            sleep_requested = False
+            if not game_over and not warp["mode"]:
+                if not run_sleep(save_run(score, next_boss)):
+                    break
+                saved_note = 0
+
+        if infecting:  # pulled into a dark hole
+            prize = run_dark_hole(level_of(score))
+            if prize is None:
+                break
+            extra["lives"] += prize
+            infecting, hole = False, new_hole()
+            shots, velocity = [], 0.0
+
+        if voiding:  # through the rift
+            prize = run_void(level_of(score))
+            if prize is None:
+                break
+            if prize < 0:  # lost in the void: game over, spare lives and all
+                extra["lives"], warp["spare"] = 0, 0
+                game_over = blown_up = True
+            else:
+                extra["lives"] += prize
+            voiding, rift = False, new_rift()
+            shots, velocity = [], 0.0
+
+        if landing:  # the space battle waits while you explore
+            prize = run_surface(score)
+            if prize is None:
+                break
+            extra["lives"] += prize
+            landing, beacon, beacon_wait = False, None, 2400
+            shots, velocity = [], 0.0
+            if prize > 0:  # the chest also held an artifact piece
+                extra["artifacts"] += 1  # they stack up until you use them
+                artifact_note = 180
+
+        if starbreaker_requested:  # you chose to transform and clear the level
+            starbreaker_requested = False
+            if extra["artifacts"] >= ARTIFACTS_NEEDED and not game_over and not warp["mode"]:
+                cleared = level_of(score)
+                if not run_starbreaker(cleared):
+                    break
+                extra["artifacts"], artifact_note = extra["artifacts"] - ARTIFACTS_NEEDED, 0
+                score = max(score, min(MAX_LEVEL - 1, cleared) * POINTS_PER_LEVEL)
+                next_boss = min(MAX_LEVEL, -(-level_of(score) // BOSS_EVERY) * BOSS_EVERY)
+                boss, missiles, shots = None, [], []
+                blobs = [new_blob() for _ in range(5)]
+
+        # --- A landing zone appears now and then ---
+        if not game_over:
+            if beacon:
+                beacon[1] += 0.6
+                if beacon[1] > HEIGHT:
+                    beacon, beacon_wait = None, 2400
+            elif boss is None and not warp["portal"]:
+                beacon_wait -= 1
+                if beacon_wait <= 0:
+                    beacon = [random.randint(100, WIDTH - 100), -40]
+
+        # --- A dark hole turns up at random ---
+        if not game_over:
+            if hole["spot"]:
+                hole["spot"][1] += 0.6
+                if hole["spot"][1] > HEIGHT:
+                    hole = new_hole()
+            elif boss is None and not warp["portal"] and not beacon and not rift["spot"]:
+                hole["wait"] -= 1
+                if hole["wait"] <= 0:
+                    hole["spot"] = [random.randint(90, WIDTH - 90), -50]
+
+        # --- So does a rift into the void ---
+        if not game_over:
+            if rift["spot"]:
+                rift["spot"][1] += 0.6
+                if rift["spot"][1] > HEIGHT:
+                    rift = new_rift()
+            elif boss is None and not warp["portal"] and not beacon and not hole["spot"]:
+                rift["wait"] -= 1
+                if rift["wait"] <= 0:
+                    rift["spot"] = [random.randint(90, WIDTH - 90), -50]
+
+        # --- A wormhole opens now and then ---
+        if not game_over:
+            warp["rapid"] = max(0, warp["rapid"] - 1)
+            if warp["portal"]:
+                warp["portal"][1] += 0.6
+                if warp["portal"][1] > HEIGHT:
+                    warp.update(portal=None, wait=1800)
+            elif boss is None and not hole["spot"] and not rift["spot"]:
+                warp["wait"] -= 1
+                if warp["wait"] <= 0:
+                    warp["portal"] = [random.randint(80, WIDTH - 80), -50]
+
+        # --- Update ---
+        if not game_over:
+            keys = pygame.key.get_pressed()
+            if keys[pygame.K_LEFT]:
+                velocity -= ENGINES[ship["engine"]][1]
+            if keys[pygame.K_RIGHT]:
+                velocity += ENGINES[ship["engine"]][1]
+            velocity *= ENGINES[ship["engine"]][2]
+            player_x += velocity
+            if player_x < 25 or player_x > WIDTH - 25:
+                player_x = max(25, min(WIDTH - 25, player_x))
+                velocity *= -BOUNCE
+
+            for shot in shots:
+                shot[1] -= 1
+            shots = [s for s in shots if s[1] > BEAM_TIME - BEAM_GAP]
+
+            level = level_of(score)
+            speed = min(TOP_SPEED, START_SPEED + (level - 1) * SPEED_PER_LEVEL) * (0.85 if 8 in extra["skills"] else 1)
+
+            for name in ABILITIES:
+                active[name] = max(0, active[name] - 1)
+                cooldown[name] = max(0, cooldown[name] - 1)
+            slow = 0.35 if active["X Slow"] else 1
+
+            # --- Boss arrives ---
+            if boss is None and score >= (next_boss - 1) * POINTS_PER_LEVEL + BOSS_AT:
+                boss = make_boss(level)
+                hole, rift = new_hole(), new_rift()  # the boss scares dark holes and voids away
+                infecting = voiding = False
+                save_run(score, next_boss)
+
+            drones = blobs if boss is None else []  # drones wait during a boss fight
+            for blob in drones:
+                blob["x"] += blob["drift"] * 0.4 * slow
+                # wobble up and down while falling, like it is hovering
+                blob["y"] += (speed + math.sin(pygame.time.get_ticks() / 200 + blob["drift"]) * 0.1) * slow
+                if blob["x"] < 20 or blob["x"] > WIDTH - 20:
+                    blob["drift"] *= -1  # bounce off the walls
+
+                # Is this enemy touching a beam that is switched on?
+                up = HEIGHT - 70 - blob["y"]  # distance above the ship's nose
+                for lean, time_left in shots:
+                    if time_left > 0 and blob["y"] > 0 and up > 0 and min(abs(blob["x"] - gx - lean * up) for gx in gun_positions()) < (36 if 3 in extra["skills"] else 22):
+                        blob.update(new_blob())
+                        score += 1
+                        break
+
+                if active["V Light"] and blob["y"] > 0 and abs(blob["x"] - player_x) < 60:
+                    blob.update(new_blob())
+                    score += 1
+
+                if blob["y"] > HEIGHT - 60:
+                    if active["C Shield"]:
+                        blob.update(new_blob())  # the shield destroys it
+                    else:
+                        game_over = True
+
+        # --- Draw ---
+        draw_sky(score)
+        draw_cockpit()
+        draw_radar([] if boss else blobs, player_x)  # no drone dots during a boss
+
+        for row, name in enumerate(ABILITIES if SHOW_BUTTONS else []):
+            if active[name]:
+                status, color = "ON", (255, 230, 80)
+            elif cooldown[name]:
+                status, color = f"{cooldown[name] // 60 + 1}s", (150, 150, 160)
+            else:
+                status, color = "ready", (170, 240, 120)
+            glass_button((WIDTH - 182, 6 + row * 31, 176, 30), f"{name[2:]}: {status}",
+                         SUN if active[name] else (110, 100, 140) if cooldown[name] else MINT,
+                         lit=bool(active[name]), size=23, icon=button_icon(name[0]))
+
+        level = level_of(score)
+        screen.blit(font.render(f"Score: {score}", True, (255, 255, 255)), (10, 10))
+        screen.blit(font.render(f"Level: {level}", True, (255, 255, 255)), (10, 38))
+        icon = life_icon(False)
+        screen.blit(icon, (10, 62))
+        screen.blit(font.render(f"x {extra['lives']}", True, (255, 130, 150)), (16 + icon.get_width(), 68))
+        if points_left(score) > 0:
+            screen.blit(font.render(f"{key_name('T')}: skill tree ({points_left(score)})", True, (255, 230, 80)), (10, 94))
+        place = ToonFont(None, 24).render(GALAXIES[sector_number(score) % len(GALAXIES)] + " Galaxy", True, (200, 200, 255))
+        screen.blit(place, place.get_rect(center=(WIDTH // 2, 20)))
+        if level > shown_level:  # just levelled up: show a banner for 2 seconds
+            shown_level, banner_time = level, 120
+        if banner_time and not game_over:
+            banner_time -= 1
+            banner = font.render(f"Level {level}!", True, (255, 230, 80))
+            screen.blit(banner, banner.get_rect(center=(WIDTH // 2, HEIGHT // 3)))
+            if level_tune is not None and settings["music"] and not custom_on:
+                song = ToonFont(None, 26).render(f"Song: {LEVEL_SONGS[level_tune]}", True, (190, 230, 255))
+                screen.blit(song, song.get_rect(center=(WIDTH // 2, HEIGHT // 3 + 34)))
+        if beacon and not game_over:
+            bx, by = project(beacon[0], beacon[1], player_x)[:2]
+            for i in range(16):  # a ring of blinking landing lights
+                angle = i * math.tau / 16
+                spot = (bx + math.cos(angle) * 30, by + math.sin(angle) * 30)
+                lit = (i + pygame.time.get_ticks() // 120) % 4 == 0
+                screen.fill(INK, (spot[0] - 5, spot[1] - 5, 12, 12))
+                screen.fill((235, 255, 240) if lit else (90, 230, 150), (spot[0] - 2, spot[1] - 2, 6, 6))
+            hint = font.render(f"Press {key_name('DOWN')} to land", True, (150, 255, 190))
+            screen.blit(hint, hint.get_rect(center=(bx, by + 48)))
+
+        if SHOW_BUTTONS and not game_over:
+            glass_button(SAVE_BUTTON, "Save", MINT, size=24,
+                         icon=button_icon("ESC") if pad_in_use() else "key:K")
+
+        if not game_over:
+            draw_artifacts(134)
+        if artifact_note:
+            artifact_note -= 1
+            message_line("Starbreaker ready!" if extra["artifacts"] >= ARTIFACTS_NEEDED else "Artifact piece found!",
+                         HEIGHT // 2)
+        if extra["artifacts"] >= ARTIFACTS_NEEDED and not game_over and not warp["mode"]:
+            icon = ("pad:" + ("R3" if pad_type() != "Xbox" else "RS")) if pad_in_use() else "key:G"
+            uses = extra["artifacts"] // ARTIFACTS_NEEDED
+            glass_button(STARBREAKER_BUTTON, f"Starbreaker x{uses}" if uses > 1 else "Starbreaker", MINT, size=26, lit=True, icon=icon)
+
+        if saved_note:
+            saved_note -= 1
+            draw_proton(WIDTH - 55, 500, SAVE_SHOWS - saved_note)
+            label = ToonFont(None, 26).render("Saving...", True, (170, 255, 255))
+            screen.blit(label, label.get_rect(midright=(WIDTH - 98, 500)))
+
+        if game_over and blown_up and not (warp["spare"] or extra["lives"]):  # truly over
+            if ladder is None:  # write the run down once
+                ladder, my_place = add_score(score, PILOTS[ship["pilot"]][0])
+            draw_ladder(ladder, my_place, score)
+        elif not game_over:
+            ladder, my_place = None, None
+
+        pygame.display.flip()
+        clock.tick(60)  # 60 frames per second
+    except BackToTitle:  # leave the run and start afresh
+        in_hangar, side_scrolling = True, False
+        player_x, shots, blobs, score, game_over = reset()
+        velocity = 0.0
+        shown_level, banner_time = 1, 0
+        boss, missiles, next_boss = None, [], BOSS_EVERY
+        warp = new_warp()
+        hole, infecting = new_hole(), False
+        rift, voiding = new_rift(), False
+        extra = new_extra()
+        beacon, beacon_wait, landing = None, 1500, False
+        ladder, my_place, blown_up = None, None, False
+        last_score, current_sector = 0, 0
+        for name in ABILITIES:
+            active[name] = cooldown[name] = 0
+        fingers.clear()
+        running = show_title()
+
+pygame.quit()

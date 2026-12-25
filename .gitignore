@@ -1,4 +1,13 @@
 game-env/
 void_settings.json
+void_scores.json
+void_save.json
 my_music/
 __pycache__/
+bin/
+build/
+dist/
+.buildozer/
+royal_save.json
+royal_scores.json
+royal_settings.json
