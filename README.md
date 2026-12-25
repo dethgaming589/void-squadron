@@ -33,6 +33,7 @@ This repository holds two versions:
 | Space | Fire |
 | Z X C V B N | Abilities |
 | T | Skill tree |
+| I | Open or shut the status box |
 | Up / Down | Enter a portal / land |
 | J | Jump (side-scroller) |
 | K | Save |

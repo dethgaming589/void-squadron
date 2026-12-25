@@ -625,6 +625,9 @@ def pad_press(iid, code, down):
     if held:
         return []  # already held
     action = code if code in ARROWS else pad_binds(pads[iid]["raw"]).get(code)
+    if code == "b7" and not pads[iid]["raw"]:  # left stick click: the status box
+        toggle_status()
+        return []
     if code == "b8" and not pads[iid]["raw"] and not globals().get("in_hangar"):
         fingers[source + (pygame.K_g,)] = pygame.K_g  # right stick click: Starbreaker
         return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_g)]
@@ -754,7 +757,13 @@ def translate(events):
         else:
             if event.type == pygame.KEYDOWN:
                 using_pad = False
+                if event.key == pygame.K_i:
+                    toggle_status()
             out.append(event)
+            continue
+        if (event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN) and STATUS_RECT.collidepoint(x, y)
+                and pygame.time.get_ticks() - status_seen < 250):
+            toggle_status()
             continue
         if event.type == pygame.MOUSEBUTTONDOWN and y < HEIGHT:
             out.append(event)  # a click on the game itself, for on-screen buttons
@@ -1146,13 +1155,6 @@ def life_icon(on_foot, size=3):
         return hero_cache[key]
     sprite = ship_sprite(COLORS[ship["color"]][1])
     return pygame.transform.scale(sprite, (sprite.get_width() * size // PIXEL, sprite.get_height() * size // PIXEL))
-
-
-def draw_hearts(hearts, y, on_foot):
-    """One little model for every heart you have left."""
-    icon = life_icon(on_foot)
-    for i in range(max(0, hearts)):
-        screen.blit(icon, (10 + i * (icon.get_width() + 2), y))
 
 
 # ---- Auto save ----
@@ -3079,8 +3081,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             sx = int(x - cam)
             draw_explorer(sx, int(feet - 18), (facing, 0))
             pixel_gun(sx, feet - 14, (facing, 0))
-        draw_hearts(hearts, 50, True)
-        draw_lives(90, True)
+        draw_status(hearts, True)
         draw_powers(powers, int(x - cam), int(feet - 18))
         if at_ship and boss["health"] > 0:
             message_line("Ship locked: beat the boss first!", HEIGHT // 3)
@@ -3219,7 +3220,7 @@ def run_survival(name, level):
             turn = math.degrees(math.atan2(aim.x, -aim.y))
             turned = pygame.transform.rotate(ship_sprite(COLORS[ship["color"]][1]), -round(turn / 15) * 15)
             screen.blit(turned, turned.get_rect(center=pos))
-        draw_hearts(hearts, 10, False)
+        draw_status(hearts, False)
         message_line(f"Enemies: {waiting + len(hunters)}", 40)
         message_line(f"{name} Galaxy", HEIGHT - 30)
         if t < 180:
@@ -3351,7 +3352,7 @@ def run_fleet(level):
             draw_orb(sx, sy, 6, (255, 80, 80))
         if safe % 10 < 5 or t < 90:
             draw_ship(int(x), HEIGHT - 40)
-        draw_hearts(hearts, 10, False)
+        draw_status(hearts, False)
         message_line(f"Aliens: {len(aliens)}", 45)
         if t < 90:
             message_line("CRYSTAL SWARM", HEIGHT // 2)
@@ -3360,19 +3361,53 @@ def run_fleet(level):
         clock.tick(60)
 
 
-def draw_lives(y, on_foot=False):
-    icon = life_icon(on_foot, 1)
-    screen.blit(icon, (10, y))
-    screen.blit(small_font.render(f"x {extra['lives']} extra", True, (255, 170, 190)), (16 + icon.get_width(), y + 3))
-    draw_artifacts(y + 46)
+STATUS_RECT = pygame.Rect(WIDTH - 196, 146, 190, 28)  # between the boss bars and the radar
+status_seen = -1000  # when the box was last on screen, so clicks only count while it is
 
 
-def draw_artifacts(y):
-    """How many artifact pieces you hold."""
-    draw_artifact(22, y, 11)
+def toggle_status():
+    settings["status_open"] = not settings.get("status_open", True)
+    save_settings()
+
+
+def draw_status(hearts=None, on_foot=False):
+    """A drop-down box on the right: health, lives and artifacts. I, L3 or a click opens and shuts it."""
+    global status_seen
+    status_seen = pygame.time.get_ticks()
+    opened = settings.get("status_open", True)
+    icon = ("pad:L3" if pad_type() != "Xbox" else "pad:LS") if pad_in_use() else "key:I"
+    glass_button(STATUS_RECT, "Status", MINT, size=22, icon=icon)
+    x, y = STATUS_RECT.right - 18, STATUS_RECT.centery
+    tip = -5 if opened else 5  # the arrow points up when the box is open
+    plain["polygon"](screen, (255, 255, 255), [(x - 6, y - tip), (x + 6, y - tip), (x, y + tip)])
+    if not opened:
+        return
+    rows = 2 + (hearts is not None) + 0
+    box = pygame.Rect(STATUS_RECT.x, STATUS_RECT.bottom + 3, STATUS_RECT.width, rows * 27 + 8)
+    back = pygame.Surface(box.size, pygame.SRCALPHA)
+    plain["rect"](back, (20, 10, 44, 240), back.get_rect(), border_radius=10)
+    plain["rect"](back, (185, 170, 235), back.get_rect(), 2, border_radius=10)
+    screen.blit(back, box)
+    left, y = box.x + 6, box.y + 4
+
+    def line(words, color, at=36):
+        label = small_font.render(words, True, color)
+        screen.blit(label, label.get_rect(midleft=(left + at, y + 14)))
+
+    model = life_icon(on_foot, 1)
+    if hearts is not None:  # ship or explorer health
+        step = min(model.get_width() + 2, 24)
+        line("HP", (255, 255, 255), 4)
+        for i in range(max(0, hearts)):
+            screen.blit(model, model.get_rect(midleft=(left + 36 + i * step, y + 14)))
+        y += 27
+    screen.blit(model, model.get_rect(center=(left + 18, y + 14)))
+    line(f"x {extra['lives']} extra", (255, 170, 190))
+    y += 27
+    draw_artifact(left + 18, y + 14, 10)
     held, uses = extra["artifacts"], extra["artifacts"] // ARTIFACTS_NEEDED
-    words = f"{held} artifacts ({uses} ready)" if uses else f"{held}/{ARTIFACTS_NEEDED} artifacts"
-    screen.blit(small_font.render(words, True, (150, 255, 235)), (40, y - 8))
+    line(f"{held} ({uses} ready)" if uses else f"{held}/{ARTIFACTS_NEEDED} artifacts", (150, 255, 235))
+    y += 27
 
 
 # ---- Comet Wasps: they swoop in, line up, then dive at you ----
@@ -3473,8 +3508,7 @@ def run_divers(level):
             draw_orb(pos.x, pos.y, 6, (255, 80, 80))
         if safe % 10 < 5:
             draw_ship(int(x), HEIGHT - 45)
-        draw_hearts(hearts, 10, False)
-        draw_lives(52, False)
+        draw_status(hearts, False)
         message_line(f"Wasps: {len(wasps)}", 45)
         if t < 150:
             message_line("COMET WASPS", HEIGHT // 2)
@@ -3626,7 +3660,7 @@ def run_infection(level):
             pixel_beam([pos, pos + (0, 16)], (255, 200, 60), 10)
         if safe % 10 < 5:
             draw_ship(int(x), HEIGHT - 45)
-        draw_hearts(hearts, 10, False)
+        draw_status(hearts, False)
         pygame.draw.rect(screen, (60, 20, 70), (130, 122, 340, 12))
         pygame.draw.rect(screen, (170, 255, 90), (130, 122, max(0, 340 * health / full), 12))
         message_line(name, 100)
@@ -4077,8 +4111,7 @@ def run_surface(score, dark=None):
         if safe % 10 < 5:  # blink after being hurt
             draw_explorer(x, y, facing)
             pixel_gun(x, y + 4, facing)
-        draw_hearts(hearts, 10, True)
-        draw_lives(52, True)
+        draw_status(hearts, True)
         draw_powers(powers, x, y)
         goal = "Artifact found! Walk to your ship" if opened_chest else (
             f"Crawlers left: {len(crawlers)}" if crawlers else "Open the chest!")
@@ -5351,11 +5384,8 @@ while running:
         level = level_of(score)
         screen.blit(font.render(f"Score: {score}", True, (255, 255, 255)), (10, 10))
         screen.blit(font.render(f"Level: {level}", True, (255, 255, 255)), (10, 38))
-        icon = life_icon(False)
-        screen.blit(icon, (10, 62))
-        screen.blit(font.render(f"x {extra['lives']}", True, (255, 130, 150)), (16 + icon.get_width(), 68))
         if points_left(score) > 0:
-            screen.blit(font.render(f"{key_name('T')}: skill tree ({points_left(score)})", True, (255, 230, 80)), (10, 94))
+            screen.blit(font.render(f"{key_name('T')}: skill tree ({points_left(score)})", True, (255, 230, 80)), (10, 66))
         place = ToonFont(None, 24).render(GALAXIES[sector_number(score) % len(GALAXIES)] + " Galaxy", True, (200, 200, 255))
         screen.blit(place, place.get_rect(center=(WIDTH // 2, 20)))
         if level > shown_level:  # just levelled up: show a banner for 2 seconds
@@ -5383,7 +5413,7 @@ while running:
                          icon=button_icon("ESC") if pad_in_use() else "key:K")
 
         if not game_over:
-            draw_artifacts(134)
+            draw_status()
         if artifact_note:
             artifact_note -= 1
             message_line("Starbreaker ready!" if extra["artifacts"] >= ARTIFACTS_NEEDED else "Artifact piece found!",
