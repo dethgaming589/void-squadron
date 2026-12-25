@@ -391,7 +391,29 @@ BUTTONS += [("JUMP", pygame.K_j, pygame.Rect(150, 120, 68, 58))]
 BUTTONS += [("FIRE", pygame.K_SPACE, pygame.Rect(420, 130, 164, 160))]
 
 
+if ON_PHONE:  # make the picture the same shape as the phone, and give the spare height to the buttons
+    screen_sizes = pygame.display.get_desktop_sizes()
+    short, long = sorted(screen_sizes[0]) if screen_sizes and min(screen_sizes[0]) > 0 else (1080, 2400)
+    PANEL = max(1200, min(1400, round(WIDTH * long / short))) - HEIGHT
+    top, room = 206, PANEL - 214  # the space left under the small buttons
+    size = min(128, room // 3)    # one arrow of the direction pad
+    pad_top = top + (room - 3 * size) // 2
+    BUTTONS = [(str(i + 1), pygame.K_1 + i, pygame.Rect(3 + i * 66, 4, 62, 58)) for i in range(9)]
+    BUTTONS += [(c, getattr(pygame, "K_" + c.lower()), pygame.Rect(3 + i * 100, 68, 94, 70))
+                for i, c in enumerate("ZXCVBN")]
+    BUTTONS += [(label, key, pygame.Rect(3 + i * 85, 144, 81, 56)) for i, (label, key) in enumerate((
+        ("SET", pygame.K_ESCAPE), ("T", pygame.K_t), ("TAB", pygame.K_TAB), ("SAVE", pygame.K_k),
+        ("R", pygame.K_r), ("H", pygame.K_h), ("OK", pygame.K_RETURN)))]
+    BUTTONS += [(label, key, pygame.Rect(6 + column * size, pad_top + row * size, size - 4, size - 4))
+                for label, key, column, row in (("UP", pygame.K_UP, 1, 0), ("LEFT", pygame.K_LEFT, 0, 1),
+                                                ("RIGHT", pygame.K_RIGHT, 2, 1), ("DOWN", pygame.K_DOWN, 1, 2))]
+    BUTTONS += [("JUMP", pygame.K_j, pygame.Rect(402, top, 192, room * 2 // 5 - 6)),
+                ("FIRE", pygame.K_SPACE, pygame.Rect(402, top + room * 2 // 5, 192, room - room * 2 // 5))]
+
+
 def touch_mode():
+    if ON_PHONE:
+        return True
     if settings["controls"] == "Auto":
         return ON_PHONE or saw_touch
     return settings["controls"] == "Touch"
@@ -432,7 +454,10 @@ def open_window():
     chosen = None  # a resolution you picked, or None for automatic
     if settings["resolution"] in resolutions()[1:] and not ON_PHONE:
         chosen = tuple(int(n) for n in settings["resolution"].split("x"))
-    if ON_PHONE or settings["display"].startswith("Full screen"):
+    if ON_PHONE:  # draw at the game's own size; the phone stretches it to fit, which is much faster
+        os.environ["SDL_RENDER_SCALE_QUALITY"] = "0"
+        window = pygame.display.set_mode((wide, tall), pygame.FULLSCREEN | pygame.SCALED)
+    elif settings["display"].startswith("Full screen"):
         window = pygame.display.set_mode(chosen or (desk_wide, desk_tall), pygame.FULLSCREEN)
     elif settings["display"] == "Hybrid":
         high = min(desk_tall, chosen[1]) if chosen else desk_tall
@@ -493,7 +518,7 @@ def show():
     if touch_mode():
         plain["rect"](canvas, (0, 0, 0), (0, HEIGHT, WIDTH, PANEL))
         tints = {"FIRE": PINK, "JUMP": MINT, "OK": MINT, "SET": PLUM, "R": SUN, "H": SUN, "T": SUN, "TAB": SUN}
-        for label, key, rect in BUTTONS if SHOW_BUTTONS else []:  # hidden ones still work
+        for label, key, rect in BUTTONS if SHOW_BUTTONS or ON_PHONE else []:  # hidden ones still work
             tint = tints.get(label, PLUM if label.isdigit() else AQUA)
             glass_button(rect.move(0, HEIGHT), label, tint, surface=canvas, lit=key in fingers.values(),
                          size=44 if label == "FIRE" else 30)
@@ -768,6 +793,8 @@ def translate(events):
                 and pygame.time.get_ticks() - status_seen < 250):
             toggle_status()
             continue
+        if ON_PHONE and event.type == pygame.FINGERDOWN and y < HEIGHT and on_title:
+            out.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))  # tap the picture to start
         if event.type == pygame.MOUSEBUTTONDOWN and y < HEIGHT:
             out.append(event)  # a click on the game itself, for on-screen buttons
         if event.type in (pygame.FINGERUP, pygame.MOUSEBUTTONUP):
@@ -1566,11 +1593,31 @@ def pick_level_song(level):
     return name
 
 
+def load_ready_audio():
+    """Load the music and sounds the APK build made in advance. False if there are none."""
+    try:
+        with zipfile.ZipFile(os.path.join(GAME_FOLDER, "audio.dat")) as pack:
+            for item in sorted(pack.namelist()):
+                kind, name, _ = item.split("/")
+                sound = pygame.mixer.Sound(io.BytesIO(pack.read(item)))
+                if kind == "sfx":
+                    SOUNDS[name] = sound
+                else:
+                    TRACKS.setdefault(name, []).append(sound)
+        return True
+    except (OSError, ValueError, zipfile.BadZipFile, pygame.error):
+        TRACKS.clear()
+        SOUNDS.clear()
+        return False
+
+
 def make_audio():
     try:
         pygame.mixer.quit()
         pygame.mixer.init(22050, -16, 1, 512)
         pygame.mixer.set_reserved(1)  # channel 0 is just for music
+        if ON_PHONE and load_ready_audio():
+            return
         for name, (versions, root, pace, shape, volume, rest) in STYLES.items():
             TRACKS[name] = [make_tune(f"{name}{i}", root, pace, shape, volume, rest) for i in range(versions)]
         SOUNDS["laser"] = synth([900], 0.12, 2500, "square", -0.6)
@@ -4643,9 +4690,31 @@ def make_word(word, size):
     return art
 
 
+class LazyFrames:
+    """The title footage, unpacked only as each picture is shown, to start fast and save memory."""
+    def __init__(self, path):
+        self.pack = zipfile.ZipFile(path)
+        self.names = sorted(self.pack.namelist())
+        self.ready = {}
+
+    def __len__(self):
+        return len(self.names)
+
+    def __getitem__(self, number):
+        name = self.names[number]
+        if name not in self.ready:
+            if len(self.ready) > 8:
+                del self.ready[next(iter(self.ready))]
+            picture = pygame.image.load(io.BytesIO(self.pack.read(name)), name).convert()
+            self.ready[name] = pygame.transform.scale(picture, (WIDTH, HEIGHT))
+        return self.ready[name]
+
+
 def load_preview():
     """Gameplay pictures from intro_video.dat, or an empty list if the file is not there."""
     try:
+        if ON_PHONE:
+            return LazyFrames(os.path.join(GAME_FOLDER, "intro_video.dat"))
         with zipfile.ZipFile(os.path.join(GAME_FOLDER, "intro_video.dat")) as pack:
             return [pygame.transform.scale(
                 pygame.image.load(io.BytesIO(pack.read(name)), name).convert(), (WIDTH, HEIGHT))
@@ -4886,7 +4955,7 @@ def title_screen():
         if frames:  # about 15 pictures a second, with a soft blend between scenes of 60
             number, inside = (t // 4) % len(frames), (t // 4) % 60
             screen.blit(frames[number], (0, 0))
-            title_wall[:] = [frames[(number + ahead) % len(frames)] for ahead in (120, 240)]
+            title_wall[:] = [] if ON_PHONE else [frames[(number + ahead) % len(frames)] for ahead in (120, 240)]
             if inside < 8 and t // 4 >= 60:
                 old = frames[number - inside - 1]
                 old.set_alpha(255 - inside * 32)

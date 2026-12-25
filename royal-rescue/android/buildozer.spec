@@ -5,7 +5,7 @@ package.name = royalrescue
 package.domain = org.example
 source.dir = .
 source.include_exts = py,png,dat
-version = 1.0
+version = 1.1
 # the pygame packaged for Android does not compile with newer Python versions
 requirements = python3==3.10.14,hostpython3==3.10.14,pygame
 orientation = portrait

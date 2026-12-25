@@ -71,6 +71,9 @@ jobs:
           mkdir apk
           cp ${{ matrix.game.script }} apk/main.py
           cp intro_video.dat icon.png android/buildozer.spec apk/
+          # make the music and sounds now, so the phone does not have to at every start
+          pip install pygame-ce
+          python3 android/bake_audio.py ${{ matrix.game.script }} apk/audio.dat
           chmod -R 777 apk
           docker run --rm --volume "$PWD/apk":/home/user/hostcwd --volume "$PWD/android/build_apk.py":/home/user/build_apk.py:ro --entrypoint python3 kivy/buildozer /home/user/build_apk.py android debug
       - uses: actions/upload-artifact@v4
