@@ -47,7 +47,7 @@ jobs:
       - run: pip install pygame-ce pyinstaller
       - run: |
           pyinstaller --noconfirm --onefile --name ${{ matrix.game.name }} --distpath out/${{ matrix.game.name }} ${{ matrix.game.script }}
-          cp intro_video.dat out/${{ matrix.game.name }}/
+          cp intro_video.dat icon.png install.sh out/${{ matrix.game.name }}/
           tar -czf ${{ matrix.game.name }}-linux.tar.gz -C out ${{ matrix.game.name }}
       - uses: actions/upload-artifact@v4
         with:

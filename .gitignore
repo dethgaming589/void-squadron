@@ -11,3 +11,4 @@ dist/
 royal_save.json
 royal_scores.json
 royal_settings.json
+env/

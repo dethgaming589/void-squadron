@@ -49,6 +49,15 @@ cd void-squadron
 python void_squadron.py
 ```
 
+## Install on Linux
+
+```
+bash void-squadron/install.sh
+bash royal-rescue/install.sh
+```
+
+This builds the game and adds it to your app launcher.
+
 ## Builds
 
 Each push builds both games for Windows, Linux and Android. Open **Actions**, choose the latest run and download the files under **Artifacts**.
