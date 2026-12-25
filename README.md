@@ -2,7 +2,23 @@
 
 A pixel-art space shooter by **dethdatgamer** (Deth Media), written in Python with pygame.
 
-![Deth Media splash](images/splash.png)
+## Preview
+
+![Gameplay preview](media/preview.gif)
+
+[Watch the full video](media/preview.mp4) (no sound)
+
+| Cockpit | Boss fight | The void |
+|---|---|---|
+| ![Cockpit](media/cockpit.png) | ![Boss fight](media/boss.png) | ![The void monster](media/void.png) |
+
+| Crystal Swarm | Survival | Caverns |
+|---|---|---|
+| ![Crystal Swarm](media/swarm.png) | ![Survival](media/survival.png) | ![Caverns](media/caverns.png) |
+
+| Studio splash | Royal Rescue |
+|---|---|
+| ![Deth Media splash](media/splash.png) | ![Royal Rescue](media/rescue.png) |
 
 ## About the game
 
