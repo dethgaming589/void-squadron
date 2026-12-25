@@ -72,7 +72,7 @@ jobs:
           cp ${{ matrix.game.script }} apk/main.py
           cp intro_video.dat icon.png android/buildozer.spec apk/
           chmod -R 777 apk
-          docker run --rm --volume "$PWD/apk":/home/user/hostcwd kivy/buildozer android debug
+          docker run --rm --volume "$PWD/apk":/home/user/hostcwd --volume "$PWD/android/build_apk.py":/home/user/build_apk.py:ro --entrypoint python3 kivy/buildozer /home/user/build_apk.py android debug
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.game.name }}-android-apk
