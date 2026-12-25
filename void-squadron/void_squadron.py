@@ -2621,7 +2621,8 @@ def landing_cutscene(planet, ground):
 
 CAVE_LENGTH = 3180  # how long the side-scrolling cavern is
 BOSS_ROOM = 780     # how wide the boss room at the end is
-WARDEN_HEALTH = 14  # shots needed to beat the cavern boss
+WARDEN_HEALTH = 14  # how much the cavern boss can take
+WARDEN_DAMAGE = 2  # what one of your shots takes off it
 
 
 # ---- Explorer abilities (on foot) ----
@@ -2959,7 +2960,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                 before = powers["Z"]
                 hearts = use_power(powers, event.key, hearts, (x, feet - 18), crawlers, spot)
                 if fighting and powers["Z"] > before:  # your special also hurts the boss
-                    boss["health"] -= 4
+                    boss["health"] -= 4 * WARDEN_DAMAGE
 
         keys = pygame.key.get_pressed()
         step = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
@@ -3018,7 +3019,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             for bullet in bullets[:]:
                 if abs(bullet[0] - boss["x"]) < 50 and boss["feet"] - 95 < bullet[1] < boss["feet"]:
                     bullets.remove(bullet)
-                    boss["health"] -= 1
+                    boss["health"] -= WARDEN_DAMAGE
                     boss["hurt"] = 5
                     sfx("boom")
             if not powers["freeze"]:

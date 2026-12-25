@@ -19,8 +19,8 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 - **Dark holes:** harder planet rounds with bonus loot
 
 **On the ground**
-- Top-down adventures and side-scrolling caverns
-- Four pilots, each with a special move
+- Top-down adventures and side-scrolling caverns, each cavern guarded by a boss
+- Four pilots, each with a special move that hits cavern bosses hard
 - Collect three artifacts to call in the Starbreaker robot
 
 **Also**
