@@ -96,6 +96,36 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 - Each gun has its own sound, muzzle flash, shell casings, smoke and impacts. Heavy guns kick the view.
 - The whole picture shakes when you take a hit. Screen shake can be switched off in Settings.
 
+## How to remove
+
+### Linux
+
+**This permanently deletes your saves, scores and settings.** If you added songs to a `my_music` folder inside the game's folder, copy them somewhere else first.
+
+**Void Squadron**
+
+```bash
+rm -rf ~/.local/share/VoidSquadron
+rm -f ~/.local/share/applications/VoidSquadron.desktop
+```
+
+**Royal Rescue**
+
+```bash
+rm -rf ~/.local/share/RoyalRescue
+rm -f ~/.local/share/applications/RoyalRescue.desktop
+```
+
+These commands remove a game installed with `install.sh`. Log out and back in if it still shows in your app launcher. You can also delete the files you downloaded or cloned.
+
+### Windows
+
+Delete the folder holding the game's `.exe`. Your saves are in that folder, so copy out anything you want to keep first.
+
+### Android
+
+Press and hold the app icon, then choose **Uninstall**. This erases its saved progress.
+
 ## Builds
 
 Each push builds both games for Windows, Linux and Android. Open **Actions**, choose the latest run and download the files under **Artifacts**.
