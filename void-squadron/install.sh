@@ -38,6 +38,7 @@ Comment=A pixel space shooter by Deth Media
 Exec="$folder/$name"
 Icon=$folder/icon.png
 Categories=Game;
+StartupWMClass=$name
 Terminal=false
 ENTRY
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" || true

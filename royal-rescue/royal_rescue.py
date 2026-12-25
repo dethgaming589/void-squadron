@@ -12,6 +12,9 @@ import pygame
 from pygame._sdl2 import controller
 
 # 1. Setup
+os.environ.setdefault("SDL_APP_ID", "RoyalRescue")
+os.environ.setdefault("SDL_VIDEO_WAYLAND_WMCLASS", "RoyalRescue")
+os.environ.setdefault("SDL_VIDEO_X11_WMCLASS", "RoyalRescue")
 pygame.init()
 WIDTH, HEIGHT = 600, 700
 TEXT_SIZE = 0.9  # UI lettering, compared with the 3-pixel art grid
@@ -995,7 +998,11 @@ def make_icon(size=512):
     return pygame.transform.smoothscale(art, (size, size))
 
 
-pygame.display.set_icon(make_icon(64))
+# let the Linux taskbar match this window to its app launcher entry and icon
+try:
+    pygame.display.set_icon(pygame.image.load(os.path.join(GAME_FOLDER, "icon.png")))
+except (OSError, pygame.error):
+    pygame.display.set_icon(make_icon(64))
 open_window()
 pygame.display.set_caption("Void Squadron: Royal Rescue")
 clock = pygame.time.Clock()

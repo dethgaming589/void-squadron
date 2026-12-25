@@ -16,4 +16,6 @@ p4a.bootstrap = sdl2
 android.accept_sdk_license = True
 
 [buildozer]
+# the build container runs as root; do not stop to ask about it
+warn_on_root = 0
 log_level = 2
