@@ -5,10 +5,12 @@ package.name = voidsquadron
 package.domain = org.example
 source.dir = .
 source.include_exts = py,png,dat
-version = 1.1
+version = 1.2
 # the pygame packaged for Android does not compile with newer Python versions
 requirements = python3==3.10.14,hostpython3==3.10.14,pygame
-orientation = portrait
+orientation = portrait, landscape, portrait-reverse, landscape-reverse
+# draw right up to the edges, around a notch or camera hole
+android.display_cutout = shortEdges
 fullscreen = 1
 icon.filename = %(source.dir)s/icon.png
 android.api = 36

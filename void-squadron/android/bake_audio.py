@@ -28,7 +28,7 @@ def as_wav(sound):
     return data.getvalue()
 
 
-with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as pack:
+with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as pack:
     for name, versions in g["TRACKS"].items():
         for i, sound in enumerate(versions):
             pack.writestr(f"music/{name}/{i:02}.wav", as_wav(sound))

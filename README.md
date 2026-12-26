@@ -123,6 +123,10 @@ python void_squadron.py
 | V (in Settings) | Turn screen shake on or off |
 | P (in Settings) | Change the upscaler |
 
+## On an Android phone
+
+Download the APK from the latest run under **Actions**, under **Artifacts**. If an older copy is installed, uninstall it first, because each build is signed differently. Turn the phone upright or sideways: the game fits the whole screen either way (your phone's auto-rotate must be on). Tap menus directly, or use the buttons on the glass.
+
 ## Mouse and custom controls
 
 - **Arrow keys and D-pad:** you can give them any job in **Settings**, **Change keys and buttons**. Until you do, they move. The stick always moves, and menus always follow the arrows and D-pad.

@@ -441,24 +441,109 @@ BUTTONS += [("JUMP", pygame.K_j, pygame.Rect(150, 120, 68, 58))]
 BUTTONS += [("FIRE", pygame.K_SPACE, pygame.Rect(420, 130, 164, 160))]
 
 
-if ON_PHONE:  # make the picture the same shape as the phone, and give the spare height to the buttons
-    screen_sizes = pygame.display.get_desktop_sizes()
-    short, long = sorted(screen_sizes[0]) if screen_sizes and min(screen_sizes[0]) > 0 else (1080, 2400)
-    PANEL = max(1200, min(1400, round(WIDTH * long / short))) - HEIGHT
-    top, room = 206, PANEL - 214  # the space left under the small buttons
-    size = min(128, room // 3)    # one arrow of the direction pad
-    pad_top = top + (room - 3 * size) // 2
-    BUTTONS = [(str(i + 1), pygame.K_1 + i, pygame.Rect(3 + i * 66, 4, 62, 58)) for i in range(9)]
-    BUTTONS += [(c, getattr(pygame, "K_" + c.lower()), pygame.Rect(3 + i * 100, 68, 94, 70))
-                for i, c in enumerate("ZXCVBN")]
-    BUTTONS += [(label, key, pygame.Rect(3 + i * 85, 144, 81, 56)) for i, (label, key) in enumerate((
-        ("SET", pygame.K_ESCAPE), ("T", pygame.K_t), ("TAB", pygame.K_TAB), ("SAVE", pygame.K_k),
-        ("R", pygame.K_r), ("H", pygame.K_h), ("OK", pygame.K_RETURN)))]
-    BUTTONS += [(label, key, pygame.Rect(6 + column * size, pad_top + row * size, size - 4, size - 4))
-                for label, key, column, row in (("UP", pygame.K_UP, 1, 0), ("LEFT", pygame.K_LEFT, 0, 1),
-                                                ("RIGHT", pygame.K_RIGHT, 2, 1), ("DOWN", pygame.K_DOWN, 1, 2))]
-    BUTTONS += [("JUMP", pygame.K_j, pygame.Rect(402, top, 192, room * 2 // 5 - 6)),
-                ("FIRE", pygame.K_SPACE, pygame.Rect(402, top + room * 2 // 5, 192, room - room * 2 // 5))]
+origin = [0, 0]  # where the game sits inside the picture; only phones move it
+phone_real = [0, 0]  # the screen's size, in real pixels, that the picture was last shaped for
+phone_window = [None]
+phone_stale = [False]  # set when the app comes back and needs its picture rebuilt
+EDGE = 40  # kept clear for a camera notch or hole
+
+
+def screen_pixels():
+    """The real size of the phone's screen right now. It changes when you turn the phone."""
+    try:
+        if phone_window[0] is None:
+            from pygame._sdl2.video import Window
+            phone_window[0] = Window.from_display_module()
+        size = tuple(phone_window[0].size)
+    except Exception:  # no window yet: ask about the monitor instead
+        sizes = pygame.display.get_desktop_sizes()
+        size = tuple(sizes[0]) if sizes else (0, 0)
+    return size if min(size) > 0 else (1080, 2400)
+
+
+def phone_layout(real_wide, real_tall):
+    """A picture the same shape as the screen, so it reaches every edge.
+    Returns its width and height, where the game goes in it, and the touch buttons."""
+    keys = [(c, getattr(pygame, "K_" + c.lower())) for c in "ZXCVBN"]
+    numbers = [(str(i + 1), pygame.K_1 + i) for i in range(9)]
+    system = [("SET", pygame.K_ESCAPE), ("T", pygame.K_t), ("TAB", pygame.K_TAB), ("SAVE", pygame.K_k),
+              ("R", pygame.K_r), ("H", pygame.K_h), ("OK", pygame.K_RETURN)]
+    arrows = (("UP", pygame.K_UP, 1, 0), ("LEFT", pygame.K_LEFT, 0, 1),
+              ("RIGHT", pygame.K_RIGHT, 2, 1), ("DOWN", pygame.K_DOWN, 1, 2))
+    buttons = []
+
+    def put(label, key, x, y, w, h):
+        buttons.append((label, key, pygame.Rect(int(x), int(y), int(w), int(h))))
+
+    if real_tall >= real_wide:  # upright: the game on top, the buttons underneath
+        tall = max(1140, round(WIDTH * real_tall / real_wide))
+        wide = max(WIDTH, round(tall * real_wide / real_tall))
+        gx, gy = (wide - WIDTH) // 2, EDGE
+        below = gy + HEIGHT
+        top, room = below + 206, tall - below - 214
+        size = min(128, room // 3)
+        pad_top = top + (room - 3 * size) // 2
+        for i, (label, key) in enumerate(numbers):
+            put(label, key, gx + 3 + i * 66, below + 4, 62, 58)
+        for i, (label, key) in enumerate(keys):
+            put(label, key, gx + 3 + i * 100, below + 68, 94, 70)
+        for i, (label, key) in enumerate(system):
+            put(label, key, gx + 3 + i * 85, below + 144, 81, 56)
+        for label, key, column, row in arrows:
+            put(label, key, gx + 6 + column * size, pad_top + row * size, size - 4, size - 4)
+        put("JUMP", pygame.K_j, gx + 402, top, 192, room * 2 // 5 - 6)
+        put("FIRE", pygame.K_SPACE, gx + 402, top + room * 2 // 5, 192, room - room * 2 // 5)
+    else:  # sideways: the game in the middle, the buttons on both sides
+        wide = max(1240, round(HEIGHT * real_wide / real_tall))
+        tall = max(HEIGHT, round(wide * real_tall / real_wide))
+        gx, gy = (wide - WIDTH) // 2, (tall - HEIGHT) // 2
+        room = min(390, gx - EDGE - 8)  # width of one side's buttons
+        left, right = EDGE, wide - EDGE - room
+        for i, (label, key) in enumerate(keys):
+            put(label, key, left + i % 3 * room // 3, 12 + i // 3 * 78, room // 3 - 6, 70)
+        size = min(room // 3, (tall - 190) // 3, 140)
+        for label, key, column, row in arrows:
+            put(label, key, left + column * size, tall - 3 * size - 14 + row * size, size - 4, size - 4)
+        for i, (label, key) in enumerate(numbers):
+            put(label, key, right + i % 3 * room // 3, 12 + i // 3 * 58, room // 3 - 6, 52)
+        for i, (label, key) in enumerate(system):
+            put(label, key, right + i % 4 * room // 4, 190 + i // 4 * 58, room // 4 - 6, 52)
+        put("JUMP", pygame.K_j, right, 310, room - 6, 110)
+        put("FIRE", pygame.K_SPACE, right, 428, room - 6, tall - 440)
+    return wide, tall, (gx, gy), buttons
+
+
+def shape_for_phone():
+    """Lay the picture out for the screen as it is now."""
+    global PANEL
+    phone_real[:] = screen_pixels()
+    wide, tall, spot, buttons = phone_layout(*phone_real)
+    origin[:] = spot
+    PANEL = tall - HEIGHT
+    # buttons are kept relative to the strip under the game, the way button_at() looks for them
+    BUTTONS[:] = [(label, key, rect.move(-spot[0], -spot[1] - HEIGHT)) for label, key, rect in buttons]
+    return wide, tall
+
+
+phone_art = {}  # the backdrop with the buttons on it, redrawn only when something changes
+
+
+def phone_frame(picture, size):
+    """Put the game into the phone's picture: stars to every edge, the buttons, then the game."""
+    pressed = tuple(label for label, key, _ in BUTTONS if key in fingers.values())
+    if phone_art.get("for") != (size, pressed):
+        art = pygame.Surface(size)
+        art.fill((12, 4, 28))
+        for i in range(size[0] * size[1] // 9000):
+            plain["circle"](art, (120, 100, 200), ((i * 197 + i * i * 7) % size[0], (i * 331) % size[1]), 1 + i % 2)
+        tints = {"FIRE": PINK, "JUMP": MINT, "OK": MINT, "SET": PLUM, "R": SUN, "H": SUN, "T": SUN, "TAB": SUN}
+        for label, key, rect in BUTTONS:
+            glass_button(rect.move(origin[0], origin[1] + HEIGHT), label,
+                         tints.get(label, PLUM if label.isdigit() else AQUA), surface=art,
+                         lit=label in pressed, size=44 if label == "FIRE" else 30)
+        phone_art.update({"for": (size, pressed), "art": art})
+    picture.blit(phone_art["art"], (0, 0))
+    picture.blit(screen, origin)
 
 
 def touch_mode():
@@ -473,10 +558,13 @@ DISPLAYS = ["Windowed", "Full screen", "Full screen fit", "Hybrid"]  # "fit" kee
 COMMON_SIZES = [(600, 700), (900, 1050), (1024, 768), (1280, 720), (1280, 800), (1366, 768), (1600, 900),
                 (1920, 1080), (1920, 1200), (2560, 1080), (2560, 1440), (3440, 1440), (3840, 2160)]
 view = pygame.Rect(0, 0, WIDTH, HEIGHT)  # where the game sits inside the window
+phone_size = (WIDTH, 1300)
 canvas = None  # the game plus the touch buttons, at their true size
 
 
 def game_size():
+    if ON_PHONE:
+        return phone_size
     return WIDTH, HEIGHT + PANEL if touch_mode() else HEIGHT
 
 
@@ -496,7 +584,10 @@ def resolutions():
 def open_window():
     """Windowed: a normal resizable window. Full screen: fills the monitor.
     Hybrid: a borderless window as tall as the screen, with your desktop visible beside it."""
-    global window, canvas
+    global window, canvas, phone_size
+    if ON_PHONE:
+        phone_size = shape_for_phone()
+        phone_art.clear()
     wide, tall = game_size()
     canvas = pygame.Surface((wide, tall))
     desk_wide, desk_tall = monitor_size()
@@ -506,7 +597,10 @@ def open_window():
         chosen = tuple(int(n) for n in settings["resolution"].split("x"))
     if ON_PHONE:  # draw at the game's own size; the phone stretches it to fit, which is much faster
         os.environ["SDL_RENDER_SCALE_QUALITY"] = "0"
-        window = pygame.display.set_mode((wide, tall), pygame.FULLSCREEN | pygame.SCALED)
+        # let the screen turn any way up (RESIZABLE is what allows the turn)
+        os.environ["SDL_IOS_ORIENTATIONS"] = "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown"
+        os.environ["SDL_HINT_RENDER_SCALE_QUALITY"] = "1"  # stops pygame shrinking the picture after a pause
+        window = pygame.display.set_mode((wide, tall), pygame.FULLSCREEN | pygame.SCALED | pygame.RESIZABLE)
     elif settings["display"].startswith("Full screen"):
         window = pygame.display.set_mode(chosen or (desk_wide, desk_tall), pygame.FULLSCREEN)
     elif settings["display"] == "Hybrid":
@@ -521,7 +615,8 @@ def open_window():
 
 def to_game(x, y):
     """Turn a spot in the window into a spot in the game."""
-    return (x - view.x) * game_size()[0] / view.width, (y - view.y) * game_size()[1] / view.height
+    return ((x - view.x) * game_size()[0] / view.width - origin[0],
+            (y - view.y) * game_size()[1] / view.height - origin[1])
 
 
 title_wall = []  # extra clips that play beside the title screen
@@ -596,6 +691,10 @@ def show():
     hot_next.clear()
     """Scale the game, and the buttons if needed, to fit the real window."""
     global window, canvas, view
+    if ON_PHONE and (phone_stale[0] or screen_pixels() != tuple(phone_real)):  # turned, or back from a pause
+        phone_stale[0] = False
+        fingers.clear()
+        open_window()
     window = pygame.display.get_surface()  # it changes when you resize the window
     if canvas.get_size() != game_size():
         canvas = pygame.Surface(game_size())
@@ -603,11 +702,14 @@ def show():
         own_pixels.clear()
     else:
         pixelize(screen)
-    canvas.blit(screen, (0, 0))
-    if touch_mode():
+    if ON_PHONE:
+        phone_frame(canvas, game_size())
+    else:
+        canvas.blit(screen, (0, 0))
+    if touch_mode() and not ON_PHONE:
         plain["rect"](canvas, (0, 0, 0), (0, HEIGHT, WIDTH, PANEL))
         tints = {"FIRE": PINK, "JUMP": MINT, "OK": MINT, "SET": PLUM, "R": SUN, "H": SUN, "T": SUN, "TAB": SUN}
-        for label, key, rect in BUTTONS if SHOW_BUTTONS or ON_PHONE else []:  # hidden ones still work
+        for label, key, rect in BUTTONS if SHOW_BUTTONS else []:  # hidden ones still work
             tint = tints.get(label, PLUM if label.isdigit() else AQUA)
             glass_button(rect.move(0, HEIGHT), label, tint, surface=canvas, lit=key in fingers.values(),
                          size=44 if label == "FIRE" else 30)
@@ -939,6 +1041,8 @@ def pad_in_use():
 def key_name(key, hangar=False):
     """The name to show on screen for a control: a keyboard key or a controller button."""
     if not pad_in_use():
+        if touch_mode():
+            return {"SPACE": "FIRE", "ENTER": "OK", "ESC": "SET", "J": "JUMP"}.get(key, key)
         if key in KEY_LABELS:
             return key_label(bound_key(KEY_LABELS[key]))
         return {"ENTER": "Enter", "ESC": "Esc"}.get(key, key)
@@ -1014,8 +1118,7 @@ hot, hot_next = [], []  # clickable places on the screen now showing: (rectangle
 
 
 def register(rect, key):
-    if not touch_mode():
-        hot_next.append((pygame.Rect(rect), key))
+    hot_next.append((pygame.Rect(rect), key))  # a click or a tap presses it
 
 
 def press(key):
@@ -1111,6 +1214,8 @@ def translate(events):
             pads.pop(event.instance_id, None)
             fingers.clear()
             continue
+        if event.type in (getattr(pygame, "WINDOWRESTORED", -9), getattr(pygame, "APP_DIDENTERFOREGROUND", -9)):
+            phone_stale[0] = True
         found = pad_inputs(event)
         if found is not None:
             note_pad(event, found)
@@ -1152,8 +1257,11 @@ def translate(events):
                 and pygame.time.get_ticks() - status_seen < 250):
             toggle_status()
             continue
-        if ON_PHONE and event.type == pygame.FINGERDOWN and y < HEIGHT and on_title:
-            out.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))  # tap the picture to start
+        if event.type == pygame.FINGERDOWN and 0 <= x < WIDTH and 0 <= y < HEIGHT and not menu_open:
+            tapped = [press(key) for rect, key in hot if rect.collidepoint(x, y)]
+            if tapped:
+                out.append(tapped[0])
+                continue
         if event.type == pygame.MOUSEBUTTONDOWN and y < HEIGHT:
             out.append(event)  # a click on the game itself, for on-screen buttons
         if event.type in (pygame.FINGERUP, pygame.MOUSEBUTTONUP):
@@ -6605,7 +6713,10 @@ def splash():
     stars = [[random.randrange(WIDTH), random.randrange(HEIGHT), random.randint(1, 3)] for _ in range(70)]
     spoken, arrive = 70, 172  # the sleepers turn up half a second after the words are out (at 142)
     sfx("missile")
-    for t in range(420):  # seven seconds
+    began = pygame.time.get_ticks()
+    t = -1
+    while t < 419:  # seven seconds; on a phone half that, however slowly it draws
+        t = min(419, (pygame.time.get_ticks() - began) * 120 // 1000) if ON_PHONE else t + 1
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return False
