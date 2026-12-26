@@ -207,6 +207,10 @@ Each push builds the game for Windows, Linux and Android. Open **Actions**, choo
 
 **dethdatgamer** is the creator of Void Squadron and the person behind Deth Media. The game's code and art were made with help from an AI assistant (Claude).
 
+## Screen resolution
+
+In **Settings**, press **8** to step through the resolutions until you see **1920x1080**. The game keeps its own tall picture: in **Full screen** it is stretched to fill the screen, and in **Windowed** it has bars at the sides.
+
 ## Choosing the music
 
 In Settings, open **My music** and pick **Choose a song**. Leave it on **Game picks**, stick to one style (dubstep, rock, techno or classic), or choose any single song.

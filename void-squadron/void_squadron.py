@@ -486,9 +486,9 @@ def monitor_size():
 
 
 def resolutions():
-    """Auto, then every common size that fits your monitor, then the monitor's own size."""
+    """Auto, then 1920x1080 and every common size that fits your monitor, then the monitor's own size."""
     wide, tall = monitor_size()
-    fits = {(w, h) for w, h in COMMON_SIZES if w <= wide and h <= tall} | {(wide, tall)}
+    fits = {(w, h) for w, h in COMMON_SIZES if w <= wide and h <= tall} | {(wide, tall), (1920, 1080)}
     return ["Auto"] + [f"{w}x{h}" for w, h in sorted(fits)]
 
 
