@@ -2175,11 +2175,17 @@ def synth(notes, length, volume, shape="soft", slide=0.0):
     return pygame.mixer.Sound(buffer=samples.tobytes())
 
 
+GENRES = ("Dubstep", "Rock", "Techno")
+GENRE_SONGS = ["Wobble Reactor", "Bass Meteor", "Gravity Drop",     # dubstep
+               "Asteroid Riot", "Chrome Stampede", "Redline Comet",  # rock
+               "Circuit Runner", "Laser Grid", "Midnight Voltage"]   # techno
+CLASSIC_SONGS = 20  # the melodies that were here first come before these in the list
+
 # twenty more original loops: the game picks one for each level
 LEVEL_SONGS = ["Ion Trail", "Glass Comet", "Night Engine", "Solar Kite", "Deep Signal", "Neon Orbit",
                "Iron Halo", "Star Ferry", "Quiet Thrust", "Ember Run", "Pulse Garden", "Far Relay",
                "Cobalt Rush", "Moon Ladder", "Static Bloom", "Drift Parade", "Zero Hour Glide", "Prism Chase",
-               "Long Way Out", "Last Beacon"]
+               "Long Way Out", "Last Beacon"] + GENRE_SONGS
 SCALES = [(0, 3, 5, 7, 10, 12, 15, 17),  # minor pentatonic
           (0, 2, 4, 7, 9, 12, 14, 16),  # major pentatonic
           (0, 2, 3, 5, 7, 9, 10, 12),  # dorian
@@ -2188,8 +2194,154 @@ SCALES = [(0, 3, 5, 7, 10, 12, 15, 17),  # minor pentatonic
 level_tune, tune_level = None, 0
 
 
+# ---- Dubstep, rock and techno loops, all original and made from maths ----
+beat_cache = {}
+
+
+def note_hz(root, step):
+    return root * 2 ** (step / 12)
+
+
+def drum(kind, rate):
+    """One hit of a drum, as numbers between -1 and 1."""
+    if (kind, rate) not in beat_cache:
+        pick = random.Random(kind)
+        length = {"kick": 0.22, "snare": 0.20, "hat": 0.05, "crash": 0.6}[kind]
+        out, phase, last = [], 0.0, 0.0
+        for i in range(int(rate * length)):
+            t = i / rate
+            fade = 1 - t / length
+            noise = pick.uniform(-1, 1)
+            if kind == "kick":
+                phase += (45 + 120 * math.exp(-t * 35)) / rate
+                wave = math.sin(math.tau * phase) * fade
+            elif kind == "snare":
+                phase += 185 / rate
+                wave = (noise * 0.75 + math.sin(math.tau * phase) * 0.45) * fade * fade
+            else:  # hats and cymbals keep only the bright part of the noise
+                wave, last = (noise - last) * 0.5 * fade ** 2, noise
+            out.append(wave)
+        beat_cache[(kind, rate)] = out
+    return beat_cache[(kind, rate)]
+
+
+def voice(kind, pitch, length, rate, wobbles=0):
+    """One note: a distorted guitar, a bass, a synth stab or a wobbling dubstep bass."""
+    key = (kind, round(pitch, 2), length, rate, wobbles)
+    if key not in beat_cache:
+        out, low = [], 0.0
+        total = int(rate * length)
+        for i in range(total):
+            t = i / rate
+            saw = (pitch * t) % 1 * 2 - 1
+            edge = min(1.0, i / 80, (total - i) / 200)
+            if kind == "guitar":  # root, fifth and octave, pushed hard until they growl
+                wave = saw + (pitch * 1.498 * t) % 1 * 2 - 1 + 0.5 * ((pitch * 2.004 * t) % 1 * 2 - 1)
+                low += (math.tanh(wave * 3.5) - low) * 0.45
+                wave = low * (1 - 0.35 * i / total)
+            elif kind == "bass":
+                low += (saw - low) * 0.18
+                wave = low * 1.6 * (1 - 0.6 * i / total)
+            elif kind == "stab":
+                wave = (saw + (pitch * 1.007 * t) % 1 * 2 - 1) * 0.5 * math.exp(-t * 14)
+            elif kind == "acid":
+                low += (saw - low) * (0.05 + 0.6 * math.exp(-t * 22))
+                wave = math.tanh(low * 2.5)
+            else:  # wobble: a filter opening and closing in time with the beat
+                swing = 0.5 - 0.5 * math.cos(math.tau * wobbles * i / total)
+                both = saw + (0.6 if (pitch * 0.5 * t) % 1 < 0.5 else -0.6)
+                low += (both - low) * (0.015 + 0.32 * swing * swing)
+                wave = math.tanh(low * 2.8) * (0.45 + 0.55 * swing)
+            out.append(wave * edge)
+        beat_cache[key] = out
+    return beat_cache[key]
+
+
+def make_genre_song(number):
+    """A four bar loop on a grid of sixteen steps to the bar."""
+    rate, _, channels = pygame.mixer.get_init()
+    genre, take = divmod(number, 3)
+    pick = random.Random(f"genre song {number}")
+    speed = (140, 132, 130)[genre] + take * 4
+    step = int(rate * 15 / speed)  # samples in a sixteenth note
+    total = step * 64
+    mix = [0.0] * total
+
+    def put(sound, at, loud):
+        at = at * step % total
+        first = min(len(sound), total - at)
+        mix[at:at + first] = [a + b * loud for a, b in zip(mix[at:at + first], sound)]
+        if first < len(sound):  # a tail that runs past the end carries on at the start
+            rest = sound[first:]
+            mix[:len(rest)] = [a + b * loud for a, b in zip(mix, rest)]
+
+    def long(steps):
+        return steps * step / rate
+
+    root = note_hz(55.0, (0, 3, -2)[take])
+    roots = [0, 0, pick.choice((3, 5)), pick.choice((-2, 7))]
+    riff = sorted(pick.sample(range(1, 16), 5))
+    for bar in range(4):
+        start, key = bar * 16, roots[bar]
+        if genre == 0:  # dubstep: half time, a huge snare and a wobbling bass
+            put(drum("kick", rate), start, 1.0)
+            put(drum("kick", rate), start + 10, 0.8)
+            put(drum("snare", rate), start + 8, 0.95)
+            for beat in range(0, 16, 2):
+                put(drum("hat", rate), start + beat, 0.25)
+            for half, offset in ((0, 0), (8, pick.choice((0, 3, 7, -2)))):
+                wobbles = pick.choice((2, 3, 4, 6))
+                put(voice("wobble", note_hz(root, key + offset), long(8), rate, wobbles), start + half, 0.62)
+        elif genre == 1:  # rock: backbeat drums, driving bass and power chords
+            for beat in (0, 6, 8):
+                put(drum("kick", rate), start + beat, 0.95)
+            for beat in (4, 12):
+                put(drum("snare", rate), start + beat, 0.8)
+            for beat in range(0, 16, 2):
+                put(drum("hat", rate), start + beat, 0.3)
+                put(voice("bass", note_hz(root, key), long(2), rate), start + beat, 0.38)
+            for beat, steps, offset in ((0, 3, 0), (3, 3, 0), (6, 2, 3), (8, 4, 5), (12, 2, 3), (14, 2, 0)):
+                put(voice("guitar", note_hz(root * 2, key + offset), long(steps), rate), start + beat, 0.3)
+        else:  # techno: a kick on every beat, offbeat hats and a squelching line
+            for beat in range(0, 16, 4):
+                put(drum("kick", rate), start + beat, 1.0)
+                put(drum("hat", rate), start + beat + 2, 0.45)
+                put(voice("bass", note_hz(root, key), long(2), rate), start + beat + 2, 0.45)
+            for beat in (4, 12):
+                put(drum("snare", rate), start + beat, 0.35)
+            for i, beat in enumerate(riff):
+                offset = (0, 12, 3, 7, 10)[(i + take) % 5]
+                put(voice("acid", note_hz(root * 2, key + offset), long(1), rate), start + beat, 0.34)
+            if bar % 2:
+                for offset in (0, 3, 7):
+                    put(voice("stab", note_hz(root * 4, key + offset), long(3), rate), start + 7, 0.15)
+    put(drum("crash", rate), 0, 0.3)
+    loud = 6500 / max(max(mix), -min(mix))
+    samples = array.array("h")
+    for value in mix:
+        samples.extend([int(value * loud)] * channels)
+    beat_cache.clear()  # only the finished loop needs to be kept
+    return pygame.mixer.Sound(buffer=samples.tobytes())
+
+
+def genre_track(genre, level):
+    """The name of this level's loop in one style, composed the first time it is wanted."""
+    number = CLASSIC_SONGS + GENRES.index(genre) * 3 + level % 3
+    return ready_track(number)
+
+
+def ready_track(number):
+    name = f"level {number}"
+    if name not in TRACKS:
+        TRACKS[name] = [make_level_song(number)]
+        TRACKS[name][0].set_volume(loudness("music"))
+    return name
+
+
 def make_level_song(number):
     """A melody over its own bass line. Each number has its own key, speed, scale and sound."""
+    if number >= CLASSIC_SONGS:
+        return make_genre_song(number - CLASSIC_SONGS)
     pick = random.Random(f"level song {number}")
     root = 110.0 * 2 ** ((number * 5 % 12) / 12)
     scale = [root * 2 ** (step / 12) for step in SCALES[number % len(SCALES)]]
@@ -2217,15 +2369,18 @@ def make_level_song(number):
 
 
 def pick_level_song(level):
-    """The game chooses: a random song for each new level, never the same twice running."""
+    """Each new level takes the next style: rock, techno, dubstep, then one of the melodies."""
     global level_tune, tune_level
     if level != tune_level:
         tune_level = level
-        level_tune = random.choice([i for i in range(len(LEVEL_SONGS)) if i != level_tune])
-    name = f"level {level_tune}"
-    if name not in TRACKS:  # composed the first time it is needed
-        TRACKS[name] = [make_level_song(level_tune)]
-    return name
+        style = ("Rock", "Techno", "Dubstep", None)[(level - 1) % 4]
+        if style:
+            first = CLASSIC_SONGS + GENRES.index(style) * 3
+            choices = range(first, first + 3)
+        else:
+            choices = range(CLASSIC_SONGS)
+        level_tune = random.choice([i for i in choices if i != level_tune])
+    return ready_track(level_tune)
 
 
 def load_ready_audio():
@@ -2328,8 +2483,14 @@ def play_music(name):
         pygame.mixer.music.stop()
         now_playing = None
     now = pygame.time.get_ticks()
-    if name == "battle" and settings["music"]:
-        name = pick_level_song(level_of(globals().get("score", 0)))
+    if settings["music"]:
+        level = level_of(globals().get("score", 0))
+        if name == "battle":
+            name = pick_level_song(level)
+        elif name == "boss":  # bosses trade between dubstep and rock
+            name = genre_track(("Dubstep", "Rock")[level // 3 % 2], level // 3)
+        elif name == "survival":
+            name = genre_track("Techno", level)
     if name in TRACKS and (name != now_playing or (now - started > 40000 and len(TRACKS[name]) > 1)):
         turn[name] = turn.get(name, -1) + 1
         pygame.mixer.Channel(0).play(TRACKS[name][turn[name] % len(TRACKS[name])], loops=-1)

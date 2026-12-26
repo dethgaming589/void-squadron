@@ -40,7 +40,7 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 - Collect three artifacts to call in the Starbreaker robot
 
 **Also**
-- Original music made by the game, or play your own songs
+- Original music made by the game, including dubstep, rock and techno loops, or play your own songs
 - Keyboard, controller and touch controls
 - Full screen, windowed and hybrid display, with volume and resolution settings
 
