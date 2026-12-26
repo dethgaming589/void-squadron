@@ -368,7 +368,8 @@ SETTINGS_FILE = os.path.join(GAME_FOLDER, "void_settings.json")
 settings = {"controls": "Auto", "music": True, "sound": True, "pad_type": "Auto", "binds": {},
             "music_source": "Game", "music_folder": "", "display": "Full screen", "resolution": "Auto",
             "music_volume": 100, "sound_volume": 100, "shake": True, "upscaler": "Sharp", "song": "Auto",
-            "keep_song": False}
+            "keep_song": False,
+            "player_name": "dethdatgamer", "initials": "DDG"}
 try:
     with open(SETTINGS_FILE) as file:
         settings.update(json.load(file))
@@ -1404,10 +1405,20 @@ def load_scores():
     try:
         with open(SCORES_FILE if os.path.exists(SCORES_FILE) else OLD_SCORES_FILE) as file:
             saved = [{"score": int(e["score"]), "level": int(e["level"]), "pilot": str(e["pilot"]),
-                      "run": e.get("run")} for e in json.load(file)]
+                      "run": e.get("run"), "name": str(e.get("name") or "")[:12]} for e in json.load(file)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []  # first run, or an unreadable file
     return sorted(saved, key=lambda e: -e["score"])[:10]
+
+
+def write_scores(ladder):
+    try:
+        os.makedirs(SCORES_FOLDER, exist_ok=True)
+        with open(SCORES_FILE + ".new", "w") as file:
+            json.dump(ladder, file, indent=1)
+        os.replace(SCORES_FILE + ".new", SCORES_FILE)  # closing the game mid-write cannot damage it
+    except OSError:
+        pass  # could not save: the ladder still shows this once
 
 
 def add_score(score, pilot, run):
@@ -1423,15 +1434,10 @@ def add_score(score, pilot, run):
     place = next((i for i, other in enumerate(ladder) if score > other["score"]), len(ladder))
     if score <= 0 or place >= 10:
         return ladder, None
-    ladder.insert(place, {"score": score, "level": level_of(score), "pilot": pilot, "run": run})
+    ladder.insert(place, {"score": score, "level": level_of(score), "pilot": pilot, "run": run,
+                           "name": settings["player_name"]})
     del ladder[10:]
-    try:
-        os.makedirs(SCORES_FOLDER, exist_ok=True)
-        with open(SCORES_FILE + ".new", "w") as file:
-            json.dump(ladder, file, indent=1)
-        os.replace(SCORES_FILE + ".new", SCORES_FILE)  # closing the game mid-write cannot damage it
-    except OSError:
-        pass  # could not save: the ladder still shows this once
+    write_scores(ladder)
     return ladder, place
 
 
@@ -1875,6 +1881,169 @@ def erase_save():
     except OSError:
         pass  # there was no save
     save_cache[:] = [True, None]
+
+
+INITIALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
+
+
+def enter_initials(score, place):
+    """The arcade screen: pick three letters. Returns them, or None if the window was closed."""
+    global using_pad
+    letters = list((str(settings["initials"]) + "AAA")[:3].upper())
+    slot, ticks = 0, 0
+    boxes = [pygame.Rect(130 + i * 120, 290, 100, 120) for i in range(3)]
+    ups = [pygame.Rect(box.x, box.y - 70, box.width, 62) for box in boxes]
+    downs = [pygame.Rect(box.x, box.bottom + 8, box.width, 62) for box in boxes]
+    done_box = pygame.Rect(200, 525, 200, 56)
+    big = ToonFont(None, 90)
+    fingers.clear()
+
+    def turn(step):
+        at = INITIALS.find(letters[slot])
+        letters[slot] = INITIALS[(at + step) % len(INITIALS)]
+        sfx("gun")
+
+    while True:
+        ticks += 1
+        done = False
+        for event in real_get():
+            if event.type == pygame.QUIT:
+                pygame.event.post(event)  # still close the game, once back in the loop
+                return None
+            if ticks < 40:  # you were probably still firing: ignore that
+                pad_inputs(event)
+                continue
+            found = pad_inputs(event)
+            if found is not None:
+                for code, down in found[1]:
+                    if not down:
+                        continue
+                    using_pad = True
+                    action = code if code in ARROWS else pad_binds(pads[found[0]]["raw"]).get(code)
+                    if action in ("UP", "DOWN"):
+                        turn(1 if action == "UP" else -1)
+                    elif action in ("LEFT", "B"):
+                        slot = max(0, slot - 1)
+                    elif action == "RIGHT":
+                        slot = min(2, slot + 1)
+                    elif action == "A":
+                        done, slot = slot == 2, min(2, slot + 1)
+                    elif action == "Start":
+                        done = True
+            elif event.type == pygame.KEYDOWN:  # a keyboard can simply type them
+                using_pad = False
+                typed = getattr(event, "unicode", "").upper()
+                if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    done = True
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    turn(1 if event.key == pygame.K_UP else -1)
+                elif event.key in (pygame.K_LEFT, pygame.K_BACKSPACE):
+                    slot = max(0, slot - 1)
+                elif event.key == pygame.K_RIGHT:
+                    slot = min(2, slot + 1)
+                elif len(typed) == 1 and typed in INITIALS and typed != " ":
+                    letters[slot] = typed
+                    slot = min(2, slot + 1)
+            elif (event.type == pygame.MOUSEBUTTONDOWN and not getattr(event, "touch", False)) \
+                    or event.type == pygame.FINGERDOWN:
+                if event.type == pygame.FINGERDOWN:
+                    spot = to_game(event.x * window.get_width(), event.y * window.get_height())
+                else:
+                    spot = to_game(*event.pos)
+                for i in range(3):
+                    for rect, step in ((ups[i], 1), (downs[i], -1), (boxes[i], 0)):
+                        if rect.collidepoint(spot):
+                            slot = i
+                            if step:
+                                turn(step)
+                done = done or bool(done_box.collidepoint(spot))
+        if done:
+            sfx("power")
+            fingers.clear()
+            return "".join(letters).strip() or "???"
+
+        screen.fill((14, 6, 30))
+        message_line("NEW HIGH SCORE!", 70)
+        message_line(f"Number {place + 1}  -  {score} points", 120)
+        message_line("Put in your initials", 165)
+        for i, box in enumerate(boxes):
+            lit = i == slot
+            glass_button(box, "", SUN if lit else PLUM, lit=lit)
+            for rect, way in ((ups[i], -1), (downs[i], 1)):
+                tip = (rect.centerx, rect.centery + way * 18)
+                pygame.draw.polygon(screen, SUN if lit else (140, 130, 170),
+                                    [tip, (rect.centerx - 26, rect.centery - way * 14), (rect.centerx + 26, rect.centery - way * 14)])
+            if not (lit and ticks // 20 % 2):  # the letter you are choosing blinks
+                label = big.render(letters[i], True, (255, 255, 255))
+                screen.blit(label, label.get_rect(center=box.center))
+            else:
+                screen.fill(SUN, (box.x + 20, box.bottom - 24, 60, 8))
+        glass_button(done_box, "OK", MINT, lit=True, size=34)
+        if pad_in_use():
+            enter = "[[pad:" + button_label("A").replace("Button ", "") + "]]"
+        else:
+            enter = "[[key:Enter]]"
+        small = ToonFont(None, 26)
+        if pad_in_use():
+            draw_words(f"{arrow_tok('up')} {arrow_tok('down')} letter   {arrow_tok('left')} {arrow_tok('right')} move",
+                       (WIDTH // 2, 625), use=small)
+        else:
+            draw_words("Type your letters, or use the arrow keys", (WIDTH // 2, 625), use=small)
+        draw_words(f"{enter} {'next' if pad_in_use() else 'done'}", (WIDTH // 2, 665), use=small)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+def claim_score(score):
+    """Game over: put the run on the list and, if it made the top ten, ask for initials."""
+    ladder, place = add_score(score, PILOTS[ship["pilot"]][0], extra["run"])
+    if place is not None:
+        name = enter_initials(score, place)
+        if name is not None:
+            ladder[place]["name"] = settings["initials"] = name
+            save_settings()
+            write_scores(ladder)
+    return ladder, place
+
+
+def arcade_game_over(where, score):
+    """Arcade-style death: GAME OVER drops in a letter at a time and flashes."""
+    big = ToonFont(None, 96)
+    for t in range(210):
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.event.post(event)  # still close the game, once back in the loop
+                return
+        screen.fill((8, 3, 16))
+        for row, word in enumerate(("GAME", "OVER")):
+            color = (255, 70, 90) if t < 90 or t // 12 % 2 else (255, 230, 80)
+            for i, letter in enumerate(word):
+                since = t - (row * 4 + i) * 7  # each letter falls a moment after the last
+                if since < 0:
+                    continue
+                label = big.render(letter, True, color)
+                y = 190 + row * 100 - max(0, 14 - since) ** 2 * 2
+                screen.blit(label, label.get_rect(center=(WIDTH // 2 + (i - 1.5) * 78, y)))
+                if since == 14:
+                    sfx("gun")
+        if t > 75:
+            message_line(f"Lost in {where}", 410)
+            message_line(f"Score {score}    Level {level_of(score)}", 460)
+        if t > 130 and t // 20 % 2 == 0:
+            message_line("Back to level 1", 560)
+        for y in range(0, HEIGHT, 6):  # the lines of an old arcade screen
+            screen.fill((0, 0, 0), (0, y, WIDTH, 2))
+        pygame.display.flip()
+        clock.tick(60)
+
+
+def lost_for_good(where):
+    """Dying in a void or dark hole: game over, initials, then the title screen and a fresh start."""
+    erase_save()
+    arcade_game_over(where, score)
+    claim_score(score)
+    fingers.clear()
+    raise BackToTitle()
 
 
 def load_save():
@@ -5777,7 +5946,7 @@ def draw_ladder(ladder, my_place, score):
             entry = ladder[row]
             write(f"{entry['score']}", small, color, midright=(208, y))
             write(f"Lvl {entry['level']}", small, color, midleft=(228, y))
-            write(entry["pilot"].split()[0], small, color, midright=(WIDTH - 60, y))
+            write(str(entry.get("name") or settings["player_name"])[:12], small, color, midright=(WIDTH - 60, y))
         else:
             write("-", small, (140, 130, 170), midright=(208, y))
     glass_button((90, 560, 200, 52), "restart", MINT, icon=button_icon("R"), lit=True)
@@ -6788,10 +6957,8 @@ while running:
             prize = run_dark_hole(level_of(score))
             if prize is None:
                 break
-            if prize < 0:  # died in the dark hole: game over, spare lives and all
-                extra["lives"], warp["spare"] = 0, 0
-                game_over = blown_up = True
-                erase_save()
+            if prize < 0:  # died in the dark hole: start over
+                lost_for_good("the dark hole")
             else:
                 extra["lives"] += prize
             infecting, hole = False, new_hole()
@@ -6801,10 +6968,8 @@ while running:
             prize = run_void(level_of(score))
             if prize is None:
                 break
-            if prize < 0:  # lost in the void: game over, spare lives and all
-                extra["lives"], warp["spare"] = 0, 0
-                game_over = blown_up = True
-                erase_save()
+            if prize < 0:  # died in the void: start over
+                lost_for_good("the void")
             else:
                 extra["lives"] += prize
             voiding, rift = False, new_rift()
@@ -7002,7 +7167,7 @@ while running:
 
         if game_over and blown_up and not (warp["spare"] or extra["lives"]):  # truly over
             if ladder is None:  # write the run down once
-                ladder, my_place = add_score(score, PILOTS[ship["pilot"]][0], extra["run"])
+                ladder, my_place = claim_score(score)
             draw_ladder(ladder, my_place, score)
         elif not game_over:
             ladder, my_place = None, None

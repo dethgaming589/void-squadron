@@ -34,7 +34,7 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 
 **In space**
 - A holographic star map on the dashboard showing the current constellation
-- Die in a void or a dark hole and the run is over: your save is erased and you start again at level 1
+- Die in a void or a dark hole and you get an arcade-style game over: your save is erased and you start again at level 1
 - Six galaxies, with a boss every third level
 - Six abilities: triple shot, slow, shield, light beam, tracking missiles and a clone
 - A 72-skill tree, extra lives, auto-save and a top ten score list
@@ -178,6 +178,8 @@ gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -f -- ~/.local/bin/voidsquadron
 ## Top scores
 
 The top ten are saved automatically while you play, in `scores/void_top_scores.json` inside the game's folder. On Linux that is `~/.local/share/VoidSquadron/scores/` after using `install.sh`.
+
+When a run makes the top ten, you put in three initials, arcade style. Up and down change the letter, left and right move, and a keyboard can simply type them. Scores without initials show `player_name` from the settings file (`dethdatgamer`).
 
 ## How to remove
 
