@@ -211,4 +211,6 @@ Each push builds the game for Windows, Linux and Android. Open **Actions**, choo
 
 In Settings, open **My music** and pick **Choose a song**. Leave it on **Game picks**, stick to one style (dubstep, rock, techno or classic), or choose any single song.
 
-To stop the level music changing each time you reach a new level, turn on **Keep song** (press **5** in **My music**). Bosses and survival rounds still play their own music, then your level song returns.
+Each game song plays for about a minute, then moves on to the next one. If you chose a single song, it plays again.
+
+The level music also changes when you reach a new level. To stop that, turn on **Keep song** (press **5** in **My music**): songs then change only when they end. Bosses and survival rounds still play their own music.

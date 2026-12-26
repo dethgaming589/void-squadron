@@ -581,6 +581,9 @@ def upscale(picture, size):
 
 
 def show():
+    if (globals().get("song_length") and now_playing and not custom_on
+            and pygame.time.get_ticks() - started >= song_length):
+        play_music(wanted)
     hot[:] = hot_next  # what can be clicked on the picture about to appear
     hot_next.clear()
     """Scale the game, and the buttons if needed, to fit the real window."""
@@ -2557,11 +2560,13 @@ def song_picker():
 
 
 battle_song = None  # the level tune to hold on to when "keep song" is on
+SONG_SECONDS = 60   # a song is about this long: whole turns of its loop, then the next one
+song_length, songs_done = 0, 0
 
 
 def play_music(name):
     """Called often. Picks a new tune when the scene changes, or after a while."""
-    global now_playing, wanted, started, custom_on, battle_song
+    global now_playing, wanted, started, custom_on, battle_song, song_length, songs_done, level_tune
     wanted = name
     if not pygame.mixer.get_init():
         return
@@ -2573,7 +2578,13 @@ def play_music(name):
         pygame.mixer.music.stop()
         now_playing = None
     now = pygame.time.get_ticks()
-    picked = chosen_track(1 if settings["keep_song"] else level_of(globals().get("score", 0))) if settings["music"] and name in STYLES else None
+    over = name in STYLES and now_playing is not None and now - started >= song_length
+    if over:  # that song has finished: move along
+        songs_done += 1
+        if now_playing == battle_song:
+            level_tune = random.choice([i for i in range(len(LEVEL_SONGS)) if i != level_tune])
+            battle_song = None
+    picked = chosen_track((1 if settings["keep_song"] else level_of(globals().get("score", 0))) + songs_done) if settings["music"] and name in STYLES else None
     if picked:
         name = picked  # the song you chose plays in every scene
     elif settings["music"]:
@@ -2583,12 +2594,14 @@ def play_music(name):
                 battle_song = pick_level_song(level)
             name = battle_song
         elif name == "boss":  # bosses trade between dubstep and rock
-            name = genre_track(("Dubstep", "Rock")[level // 3 % 2], level // 3)
+            name = genre_track(("Dubstep", "Rock")[level // 3 % 2], level // 3 + songs_done)
         elif name == "survival":
-            name = genre_track("Techno", level)
-    if name in TRACKS and (name != now_playing or (now - started > 40000 and len(TRACKS[name]) > 1 and not settings["keep_song"])):
+            name = genre_track("Techno", level + songs_done)
+    if name in TRACKS and (name != now_playing or over):
         turn[name] = turn.get(name, -1) + 1
         pygame.mixer.Channel(0).play(TRACKS[name][turn[name] % len(TRACKS[name])], loops=-1)
+        length = TRACKS[name][turn[name] % len(TRACKS[name])].get_length()
+        song_length = int(1000 * length * max(1, round(SONG_SECONDS / max(length, 0.1))))
         now_playing, started = name, now
 
 
