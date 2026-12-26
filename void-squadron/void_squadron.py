@@ -358,7 +358,7 @@ MODES = ["Auto", "Touch", "Keyboard"]
 SETTINGS_FILE = os.path.join(GAME_FOLDER, "void_settings.json")
 settings = {"controls": "Auto", "music": True, "sound": True, "pad_type": "Auto", "binds": {},
             "music_source": "Game", "music_folder": "", "display": "Full screen", "resolution": "Auto",
-            "music_volume": 100, "sound_volume": 100, "shake": True}
+            "music_volume": 100, "sound_volume": 100, "shake": True, "upscaler": "Sharp"}
 try:
     with open(SETTINGS_FILE) as file:
         settings.update(json.load(file))
@@ -508,6 +508,27 @@ def fill_edges():
 hit_shake = [0]  # frames of shaking left after a hit
 
 
+UPSCALERS = ["Sharp", "Even pixels", "Smooth", "Pixel art"]
+
+
+def upscale(picture, size):
+    """Grow the game's picture to fill the window, in the style chosen in Settings."""
+    wide, tall = picture.get_size()
+    if size[0] <= wide and size[1] <= tall:
+        return pygame.transform.smoothscale(picture, size)  # shrinking
+    style = settings["upscaler"]
+    if style == "Smooth":
+        return pygame.transform.smoothscale(picture, size)
+    if style == "Pixel art":  # double it, rounding off the stair steps (Scale2x), then fit
+        picture = pygame.transform.scale2x(picture)
+    elif style == "Even pixels":  # whole-number growth first, so no pixel ends up wider than its neighbour
+        factor = max(-(-size[0] // wide), -(-size[1] // tall))
+        picture = pygame.transform.scale(picture, (wide * factor, tall * factor))
+    else:
+        return pygame.transform.scale(picture, size)
+    return pygame.transform.smoothscale(picture, size)
+
+
 def show():
     hot[:] = hot_next  # what can be clicked on the picture about to appear
     hot_next.clear()
@@ -542,9 +563,8 @@ def show():
         spot = view.move(random.randint(-reach, reach), random.randint(-reach, reach))
     if view.size == canvas.get_size():
         window.blit(canvas, spot)
-    else:  # sharp pixels when growing, smooth when shrinking
-        stretch = pygame.transform.scale if view.width > canvas.get_width() else pygame.transform.smoothscale
-        window.blit(stretch(canvas, view.size), spot)
+    else:
+        window.blit(upscale(canvas, view.size), spot)
     real_flip()
 
 
@@ -1105,12 +1125,12 @@ def settings_page():
             if event.type == pygame.QUIT:
                 return False
             if event.type == MENU_MOVE:
-                choice = (choice + event.step) % 12
+                choice = (choice + event.step) % 13
                 leaving = False
                 continue
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # click or tap a line
                 spot = to_game(*event.pos)
-                row = next((i for i in range(12) if pygame.Rect(48, 57 + i * 39, WIDTH - 96, 39).collidepoint(spot)), None)
+                row = next((i for i in range(13) if pygame.Rect(48, 57 + i * 36, WIDTH - 96, 36).collidepoint(spot)), None)
                 if row is None:
                     continue
                 choice = row
@@ -1119,7 +1139,7 @@ def settings_page():
                 continue
             if event.key == MENU_PICK:
                 event = pygame.event.Event(pygame.KEYDOWN, 
-                                           key=pygame.K_q if choice == 11 else pygame.K_v if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
+                                           key=pygame.K_q if choice == 12 else pygame.K_p if choice == 11 else pygame.K_v if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
             if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK, pygame.K_RETURN):
                 screen.blit(frozen, (0, 0))
                 fingers.clear()
@@ -1134,6 +1154,9 @@ def settings_page():
             if event.key == pygame.K_v:
                 settings["shake"] = not settings["shake"]
                 hit_shake[0] = 16 if settings["shake"] else 0  # a taste of it when switched on
+            elif event.key == pygame.K_p:
+                now = settings["upscaler"]
+                settings["upscaler"] = UPSCALERS[(UPSCALERS.index(now) + 1) % len(UPSCALERS) if now in UPSCALERS else 0]
             elif event.key == pygame.K_1:
                 settings["controls"] = MODES[(MODES.index(settings["controls"]) + 1) % len(MODES)]
                 fingers.clear()
@@ -1193,6 +1216,7 @@ def settings_page():
                  "9 - Back to title",
                  "0 - Save and sleep",
                  f"V - Screen shake: {'On' if settings['shake'] else 'Off'}",
+                 f"P - Upscaler: {settings['upscaler']}",
                  "Q - " + ("Press again to quit (unsaved run is lost)" if leaving else "Back to desktop")]
         small = ToonFont(None, 28)
         def write(line, y, color=(255, 255, 255), use=font):
@@ -1201,7 +1225,7 @@ def settings_page():
         write("SETTINGS", 30)
         for row, line in enumerate(lines):
             number, words = line.split(" - ", 1)
-            glass_button((48, 57 + row * 39, WIDTH - 96, 39), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, AQUA, PINK)[row],
+            glass_button((48, 57 + row * 36, WIDTH - 96, 36), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, AQUA, SUN, PINK)[row],
                          icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
                          lit=pad_in_use() and row == choice, size=28)
         connected = next(iter(pads.values()))["name"][:30] if pads else "none"

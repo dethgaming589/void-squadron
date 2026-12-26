@@ -107,6 +107,7 @@ python void_squadron.py
 | 9 (hangar) | Change your character's gun |
 | Esc | Settings |
 | V (in Settings) | Turn screen shake on or off |
+| P (in Settings) | Change the upscaler |
 
 ## Mouse and custom controls
 
@@ -118,6 +119,19 @@ python void_squadron.py
 - Nine guns for your ship and your character, each with its own shooting style and reload.
 - Each gun has its own sound, muzzle flash, shell casings, smoke and impacts. Heavy guns kick the view.
 - In flight, the whole picture shakes when you take a hit, and Settings can switch that off. The top-down and side-scroll areas never shake.
+
+## Upscaler
+
+Press **P** in Settings, or click the **Upscaler** line, to choose how the picture grows to fill your screen. It works on every system.
+
+| Choice | Look |
+|---|---|
+| Sharp | Hard-edged pixels (the default, and the fastest) |
+| Even pixels | Sharp, with pixels of equal width. Uses the most processing |
+| Smooth | Soft edges |
+| Pixel art | Rounds off stair steps (Scale2x) |
+
+It makes no difference in a window no larger than the game.
 
 ## AMD FSR and NVIDIA Image Scaling (Linux, optional)
 
