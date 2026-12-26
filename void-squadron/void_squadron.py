@@ -360,7 +360,7 @@ MODES = ["Auto", "Touch", "Keyboard"]
 SETTINGS_FILE = os.path.join(GAME_FOLDER, "void_settings.json")
 settings = {"controls": "Auto", "music": True, "sound": True, "pad_type": "Auto", "binds": {},
             "music_source": "Game", "music_folder": "", "display": "Full screen", "resolution": "Auto",
-            "music_volume": 100, "sound_volume": 100, "shake": True, "upscaler": "Sharp"}
+            "music_volume": 100, "sound_volume": 100, "shake": True, "upscaler": "Sharp", "song": "Auto"}
 try:
     with open(SETTINGS_FILE) as file:
         settings.update(json.load(file))
@@ -2471,6 +2471,88 @@ def got_hit():
         hit_shake[0] = 16
 
 
+def song_choices():
+    """What the song picker offers: the game's choice, a whole style, or one song."""
+    return ["Auto"] + list(GENRES) + ["Classic"] + LEVEL_SONGS
+
+
+def chosen_track(level):
+    """The track for your pick in Settings, or None to leave it to the game."""
+    song = settings.get("song", "Auto")
+    if song in GENRES:
+        return genre_track(song, level)
+    if song == "Classic":
+        return ready_track(level % CLASSIC_SONGS)
+    if song in LEVEL_SONGS:
+        return ready_track(LEVEL_SONGS.index(song))
+    return None
+
+
+def song_title(choice):
+    if choice == "Auto":
+        return "Game picks"
+    return f"All {choice}" if choice in GENRES or choice == "Classic" else choice
+
+
+def song_picker():
+    """Scroll the list and pick what plays. Returns False if the window is closed."""
+    choices = song_choices()
+    spot = choices.index(settings["song"]) if settings["song"] in choices else 0
+    rows = 8
+    while True:
+        top = max(0, min(len(choices) - rows, spot - rows // 2))
+        for event in menu_events(rows):
+            if event.type == pygame.QUIT:
+                return False
+            picked = None
+            if event.type == MENU_MOVE:
+                spot = (spot + event.step) % len(choices)
+                continue
+            if event.type == pygame.MOUSEWHEEL:
+                spot = max(0, min(len(choices) - 1, spot - event.y))
+                continue
+            if event.type != pygame.KEYDOWN:
+                continue
+            if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK):
+                return True
+            if event.key in (pygame.K_UP, pygame.K_DOWN):
+                spot = (spot + (1 if event.key == pygame.K_DOWN else -1)) % len(choices)
+            elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):  # a page at a time
+                spot = max(0, min(len(choices) - 1, spot + (rows if event.key == pygame.K_RIGHT else -rows)))
+            elif event.key in (MENU_PICK, pygame.K_RETURN):
+                picked = spot
+            elif pygame.K_1 <= event.key < pygame.K_1 + rows:  # a number key, click or tap
+                picked = top + event.key - pygame.K_1
+            if picked is not None and picked < len(choices):
+                spot = picked
+                settings["song"] = choices[picked]
+                settings["music_source"], settings["music"] = "Game", True
+                play_music(wanted)
+                save_settings()
+        top = max(0, min(len(choices) - rows, spot - rows // 2))
+        screen.fill((12, 14, 32))
+
+        def write(line, y, color=(255, 255, 255), use=font):
+            text = use.render(line, True, color)
+            screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
+
+        write("CHOOSE A SONG", 60)
+        small = ToonFont(None, 26)
+        write(f"Playing: {song_title(settings['song'])}", 105, (170, 240, 120), small)
+        for row, choice in enumerate(choices[top:top + rows]):
+            here = top + row == spot
+            rect = (60, 135 + row * 56, WIDTH - 120, 50)
+            register(rect, pygame.K_1 + row)
+            glass_button(rect, song_title(choice), MINT if choice == settings["song"] else PINK if here else AQUA,
+                         icon=(button_icon("ENTER") if here else "") if pad_in_use() else f"key:{row + 1}",
+                         lit=here or choice == settings["song"])
+        write(f"{spot + 1} of {len(choices)}   Up / Down: scroll", 600, (170, 190, 230), small)
+        register((0, 620, WIDTH, 60), pygame.K_ESCAPE)
+        write(f"{button_label('B')} - back" if pad_in_use() else "Esc - back", 650, use=small)
+        show()
+        clock.tick(30)
+
+
 def play_music(name):
     """Called often. Picks a new tune when the scene changes, or after a while."""
     global now_playing, wanted, started, custom_on
@@ -2485,7 +2567,10 @@ def play_music(name):
         pygame.mixer.music.stop()
         now_playing = None
     now = pygame.time.get_ticks()
-    if settings["music"]:
+    picked = chosen_track(level_of(globals().get("score", 0))) if settings["music"] and name in STYLES else None
+    if picked:
+        name = picked  # the song you chose plays in every scene
+    elif settings["music"]:
         level = level_of(globals().get("score", 0))
         if name == "battle":
             name = pick_level_song(level)
@@ -2575,11 +2660,11 @@ def music_menu():
     global song_number
     choice = 0
     while True:
-        for event in menu_events(3):
+        for event in menu_events(4):
             if event.type == pygame.QUIT:
                 return False
             if event.type == MENU_MOVE:
-                choice = (choice + event.step) % 3
+                choice = (choice + event.step) % 4
                 continue
             if event.type != pygame.KEYDOWN:
                 continue
@@ -2594,6 +2679,9 @@ def music_menu():
                     except OSError:
                         pass  # the screen will show that no songs were found
                 play_music(wanted)
+            elif key == pygame.K_4:
+                if not song_picker():
+                    return False
             elif key == pygame.K_2 and custom_on:
                 next_song()
             elif key == pygame.K_3:
@@ -2619,16 +2707,16 @@ def music_menu():
             screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
         write("MY MUSIC", 80)
         source = "my folder" if settings["music_source"] == "Folder" else "game tunes"
-        for row, line in enumerate([f"1 - Play: {source}", "2 - Next song", "3 - Change folder (keyboard)"]):
+        for row, line in enumerate([f"1 - Play: {source}", "2 - Next song", "3 - Change folder (keyboard)", "4 - Choose a song"]):
             number, words = line.split(" - ", 1)
             register((60, 146 + row * 56, WIDTH - 120, 50), pygame.K_1 + row)
-            glass_button((60, 146 + row * 56, WIDTH - 120, 50), words, (MINT, PINK, SUN)[row],
+            glass_button((60, 146 + row * 56, WIDTH - 120, 50), words, (MINT, PINK, SUN, AQUA)[row],
                          icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
                          lit=pad_in_use() and row == choice)
         folder = settings["music_folder"]
-        write("Folder:", 370, (170, 190, 230), small)
+        write("Folder:", 390, (170, 190, 230), small)
         for row in range(0, len(folder), 52):
-            write_path(folder[row:row + 52], 398 + row // 52 * 30)
+            write_path(folder[row:row + 52], 418 + row // 52 * 30)
         count = len(song_list())
         if not settings["music"]:
             status = "Music is turned off in Settings"
@@ -2636,7 +2724,7 @@ def music_menu():
             status = f"Now playing: {song_name[:40]}"
         else:
             status = f"{count} songs found" if count else "No songs yet: add mp3, ogg, wav or flac files"
-        write(status, 490, (170, 240, 120), small)
+        write(status, 510, (170, 240, 120), small)
         register((0, 620, WIDTH, 60), pygame.K_ESCAPE)
         write(f"{button_label('B')} - back" if pad_in_use() else "Esc or OK - back", 650, use=small)
         show()
@@ -6595,8 +6683,8 @@ while running:
             banner_time -= 1
             banner = font.render(f"Level {level}!", True, (255, 230, 80))
             screen.blit(banner, banner.get_rect(center=(WIDTH // 2, HEIGHT // 3)))
-            if level_tune is not None and settings["music"] and not custom_on:
-                song = ToonFont(None, 26).render(f"Song: {LEVEL_SONGS[level_tune]}", True, (190, 230, 255))
+            if str(now_playing).startswith("level ") and settings["music"] and not custom_on:
+                song = ToonFont(None, 26).render(f"Song: {LEVEL_SONGS[int(now_playing[6:])]}", True, (190, 230, 255))
                 screen.blit(song, song.get_rect(center=(WIDTH // 2, HEIGHT // 3 + 34)))
         if beacon and not game_over:
             bx, by = project(beacon[0], beacon[1], player_x)[:2]
