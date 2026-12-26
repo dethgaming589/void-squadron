@@ -2660,20 +2660,17 @@ def draw_cockpit():
     if warp["portal"] and not game_over:
         sx, sy, k = project(warp["portal"][0], warp["portal"][1], player_x)
         draw_portal(sx, sy, max(8, 90 * k), pygame.time.get_ticks() // 16)
-        hint = font.render(f"Press {key_name('UP')} to enter", True, (210, 180, 255))
-        screen.blit(hint, hint.get_rect(center=(sx, min(480, sy + 90 * k + 20))))
+        button_prompt("UP", "to enter", (sx, min(480, sy + 90 * k + 20)), (210, 180, 255))
     if rift["spot"] and not game_over:
         sx, sy, k = project(rift["spot"][0], rift["spot"][1], player_x)
         draw_void_rift(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
-        hint = ToonFont(None, 22).render(f"Press {key_name('UP')} to enter the void", True, (130, 255, 225))
-        screen.blit(hint, hint.get_rect(center=(WIDTH // 2, min(480, sy + 90 * k + 20))))
+        button_prompt("UP", "to enter the void", (WIDTH // 2, min(480, sy + 90 * k + 20)), (130, 255, 225), ToonFont(None, 22))
         risk = ToonFont(None, 24).render("Bonus battle - 3 hits ends your run", True, (255, 130, 150))
         screen.blit(risk, risk.get_rect(center=(WIDTH // 2, min(510, sy + 90 * k + 50))))
     if hole["spot"] and not game_over:
         sx, sy, k = project(hole["spot"][0], hole["spot"][1], player_x)
         draw_dark_hole(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
-        hint = ToonFont(None, 22).render(f"Press {key_name('UP')} to enter the dark hole", True, (200, 160, 255))
-        screen.blit(hint, hint.get_rect(center=(WIDTH // 2, min(480, sy + 90 * k + 20))))
+        button_prompt("UP", "to enter the dark hole", (WIDTH // 2, min(480, sy + 90 * k + 20)), (200, 160, 255), ToonFont(None, 22))
         risk = ToonFont(None, 24).render("Harder planet round - bonus loot", True, (255, 210, 120))
         screen.blit(risk, risk.get_rect(center=(WIDTH // 2, min(510, sy + 90 * k + 50))))
     if boss:
@@ -3384,6 +3381,26 @@ def corner_line(text, y):
     """A smaller message in the top left; the status box has the right."""
     label = ToonFont(None, 28).render(text, True, (255, 255, 255))
     screen.blit(label, label.get_rect(topleft=(10, y)))
+
+
+def button_prompt(key, after, center, color=(255, 255, 255), use=None):
+    """"Press ... to shop", with a picture of the button when a controller is in your hands."""
+    use = use or font
+    name = key_name(key).replace("Button ", "")
+    if not (pad_in_use() and name in FACE_COLORS):
+        label = use.render(f"Press {key_name(key)} {after}", True, color)
+        screen.blit(label, label.get_rect(center=center))
+        return
+    badge = pygame.Surface((48, 34), pygame.SRCALPHA)
+    draw_badge(badge, "pad:" + name, 34)
+    badge = badge.subsurface(badge.get_bounding_rect())
+    parts = [use.render("Press", True, color), badge, use.render(after, True, color)]
+    x = center[0] - (sum(part.get_width() for part in parts) + 16) // 2
+    for part in parts:
+        box = screen.blit(part, part.get_rect(midleft=(x, center[1])))
+        if part is badge:
+            screen.text_boxes.append(box)  # keep the button crisp, like the words
+        x = box.right + 8
 
 
 def message_line(text, y):
@@ -6107,8 +6124,7 @@ while running:
                 draw_portal(WIDTH // 2, 250, 260, warp["timer"])
                 draw_trader(warp["timer"])
                 if abs(player_x - STORE_X) < 70:
-                    hint = font.render(f"Press {key_name('UP')} to shop", True, (255, 255, 255))
-                    screen.blit(hint, hint.get_rect(center=(STORE_X, STORE_Y + 62)))
+                    button_prompt("UP", "to shop", (STORE_X, STORE_Y + 62), (255, 255, 255))
                 for item in warp["items"][:]:
                     if not item["found"]:
                         if any(t > 0 and abs(item["x"] - player_x - lean * (HEIGHT - 70 - item["y"])) < 30
