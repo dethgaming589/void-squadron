@@ -33,6 +33,7 @@ A pixel-art space shooter by **dethdatgamer** (Deth Media), written in Python wi
 Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy under real constellations. You fly from inside the cockpit, land on planets to explore on foot, and risk tears in space for bigger rewards.
 
 **In space**
+- A holographic star map on the dashboard showing the current constellation
 - Six galaxies, with a boss every third level
 - Six abilities: triple shot, slow, shield, light beam, tracking missiles and a clone
 - A 72-skill tree, extra lives, auto-save and a top ten score list
