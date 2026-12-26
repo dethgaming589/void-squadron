@@ -143,7 +143,7 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 
 ## Mouse and custom controls
 
-- **Mouse:** your ship or character moves toward the cursor. Hold the left button to fire. The right button jumps in side-scroll mode, and elsewhere enters portals and lands. You can click the title screen, hangar, skill tree and shop.
+- **Mouse:** click the left button to shoot at the cursor. Hold the right button to move toward it. A right click also enters portals and lands, and in side-scroll mode a right click above your head jumps. You can click the title screen, hangar, skill tree and shop.
 - **Change controls:** open Settings and press **5**. Pick the Keyboard or Controller tab, choose an action, then press its new key or button. **Reset to defaults** undoes your changes.
 
 ## Guns and hits

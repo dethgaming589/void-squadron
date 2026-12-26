@@ -897,8 +897,9 @@ def mapped(key):
     return None if any(start == key for _, _, start in KEY_ACTIONS) else key
 
 
-# ---- Mouse: steer toward the cursor, hold the left button to fire, right button to jump, enter or land ----
+# ---- Mouse: left button fires at the cursor; holding the right button moves toward it ----
 mouse_mode, cursor = False, (0, 0)
+jump_line = [0]  # side-scrolling: a right click higher than this jumps
 hot, hot_next = [], []  # clickable places on the screen now showing: (rectangle, key it presses)
 
 
@@ -927,8 +928,8 @@ class Steered:
 
 
 def steer(keys, x, y=None):
-    """Let the mouse move whatever is at (x, y), if the mouse was used last."""
-    return Steered(keys, x, y) if mouse_mode and not touch_mode() else keys
+    """Let the mouse move whatever is at (x, y), while the right button is held."""
+    return Steered(keys, x, y) if "drag" in fingers and not touch_mode() else keys
 
 
 def mouse_button(event):
@@ -936,7 +937,7 @@ def mouse_button(event):
     global mouse_mode, cursor
     x, y = to_game(*event.pos)
     if event.type == pygame.MOUSEBUTTONUP:
-        fingers.pop("click", None)
+        fingers.pop("click" if event.button == 1 else "drag", None)
         return [event]
     if event.button not in (1, 3):
         return []
@@ -954,7 +955,11 @@ def mouse_button(event):
     if event.button == 1:
         fingers["click"] = pygame.K_SPACE
         return [event, press(pygame.K_SPACE)]
-    keys = [JUMP] if side_scrolling else [pygame.K_UP, pygame.K_DOWN]
+    fingers["drag"] = "drag"
+    if side_scrolling:
+        keys = [JUMP] if y < jump_line[0] else []
+    else:
+        keys = [pygame.K_UP, pygame.K_DOWN]  # enter a portal or land, if you are under one
     return [press(key) for key in keys]
 
 
@@ -2534,6 +2539,18 @@ def shape(sx, sy, size, points, color, edge):
     pygame.draw.polygon(screen, edge, corners, 2)
 
 
+def under_cursor(player_x, targets):
+    """The enemy the mouse is pointing at in the cockpit view, if any."""
+    best, nearest = None, 0
+    for e in targets:
+        if 0 < e["y"] < HEIGHT - 100:
+            sx, sy, k = project(e["x"], e["y"], player_x)
+            gap = math.hypot(cursor[0] - sx, cursor[1] - sy)
+            if gap < max(45, 130 * k) and (best is None or gap < nearest):
+                best, nearest = e, gap
+    return best
+
+
 def draw_cockpit():
     """Show the same battle from the pilot's seat."""
     far = HEIGHT - 70  # how far ahead your weapons reach
@@ -3792,6 +3809,9 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             got_hit()
 
         safe = max(0, safe - 1)
+        jump_line[0] = feet - 70
+        if mouse_mode and (pulled or keys[pygame.K_SPACE]):  # turn toward the cursor to shoot
+            facing = 1 if cursor[0] + int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2))) > x else -1
         bullets += weapon.step(pulled, keys[pygame.K_SPACE], x + facing * 24, feet - 18,
                                0 if facing > 0 else math.pi, fire_gap / 14)
         fly(bullets, weapon.booms)
@@ -4873,8 +4893,13 @@ def run_surface(score, dark=None):
                 y = max(40, min(HEIGHT - 20, y + step_y))
 
         safe = max(0, safe - 1)
+        aim = math.atan2(facing[1], facing[0])
+        if mouse_mode and (pulled or keys[pygame.K_SPACE]):
+            across, down = cursor[0] - x, cursor[1] - y
+            aim = math.atan2(down, across)
+            facing = (1 if across > 0 else -1, 0) if abs(across) > abs(down) else (0, 1 if down > 0 else -1)
         bullets += weapon.step(pulled, keys[pygame.K_SPACE], x + facing[0] * 24, y + facing[1] * 24,
-                               math.atan2(facing[1], facing[0]), fire_gap / 14)
+                               aim, fire_gap / 14)
         fly(bullets, weapon.booms)
         for hit in shot_down(bullets, weapon.booms, crawlers, lambda c: (c[0], c[1]), 20):
             crawlers.remove(hit)
@@ -5930,6 +5955,9 @@ while running:
                         near = [e for e in ([boss] if boss else blobs)
                                 if 0 < e["y"] < nose - 30 and abs(e["x"] - player_x) < AIM_ASSIST]
                         beam_target = None
+                        pointed = under_cursor(player_x, [boss] if boss else blobs) if mouse_mode else None
+                        if pointed:
+                            near = [pointed]
                         if near:
                             e = max(near, key=lambda e: e["y"])
                             beam_target = (e["x"], e["y"])
@@ -5973,10 +6001,14 @@ while running:
         elif game_over or warp["mode"] not in (None, "bonus"):
             slugs.clear()
         elif ship["gun"] and not extra["open"]:
+            aim_up = -math.pi / 2
+            pointed = under_cursor(player_x, [boss] if boss else blobs) if mouse_mode and not warp["mode"] else None
+            if pointed:
+                aim_up = math.atan2(pointed["y"] - (HEIGHT - 70), pointed["x"] - player_x)
             fired = arsenal.step(trigger_pressed, pygame.key.get_pressed()[pygame.K_SPACE], player_x, HEIGHT - 70,
-                                 -math.pi / 2, (0.5 if warp["rapid"] else 1) * (0.75 if 1 in extra["skills"] else 1))
+                                 aim_up, (0.5 if warp["rapid"] else 1) * (0.75 if 1 in extra["skills"] else 1))
             if fired and active["Z Triple"]:  # two extra shots, angled out
-                fired += [bullet(player_x, HEIGHT - 70, -math.pi / 2 + lean, GUNS[ship["gun"]]["speed"], GUNS[ship["gun"]])
+                fired += [bullet(player_x, HEIGHT - 70, aim_up + lean, GUNS[ship["gun"]]["speed"], GUNS[ship["gun"]])
                           for lean in (-0.25, 0.25)]
             if active["N Clone"]:
                 fired += [dict(b, x=WIDTH - b["x"], vx=-b["vx"], hit=[]) for b in fired]
