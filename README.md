@@ -16,9 +16,9 @@ A pixel-art space shooter by **dethdatgamer** (Deth Media), written in Python wi
 |---|---|---|
 | ![Crystal Swarm](media/swarm.png) | ![Survival](media/survival.png) | ![Caverns](media/caverns.png) |
 
-| Studio splash | Royal Rescue |
-|---|---|
-| ![Deth Media splash](media/splash.png) | ![Royal Rescue](media/rescue.png) |
+| Studio splash |
+|---|
+| ![Deth Media splash](media/splash.png) |
 
 ## About the game
 
@@ -44,13 +44,6 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 - Keyboard, controller and touch controls
 - Full screen, windowed and hybrid display, with volume and resolution settings
 
-## Two versions
-
-| Folder | Game |
-|---|---|
-| `void-squadron` | The original game |
-| `royal-rescue` | Free captured princesses from the cavern bosses and fly them home |
-
 ## Install on Linux
 
 One command downloads the game, builds it and adds it to your app launcher. Run it again to update.
@@ -61,16 +54,8 @@ One command downloads the game, builds it and adds it to your app launcher. Run 
 sudo pacman -S --needed git python binutils
 ```
 
-**Void Squadron**
-
 ```bash
 test -d ~/deth-build/.git && git -C ~/deth-build pull || git clone https://github.com/dethgaming589/void-squadron.git ~/deth-build && bash ~/deth-build/void-squadron/install.sh
-```
-
-**Royal Rescue (from its own repository)**
-
-```bash
-test -d ~/royal-rescue/.git && git -C ~/royal-rescue pull || git clone https://github.com/dethgaming589/royal-rescue.git ~/royal-rescue && bash ~/royal-rescue/install.sh
 ```
 
 The first build needs an internet connection and takes a few minutes.
@@ -79,32 +64,16 @@ The first build needs an internet connection and takes a few minutes.
 
 If you downloaded the Linux build (from **Actions**, under **Artifacts**) into your Downloads folder, one command finds the newest one, extracts it into a new folder and installs it. It works with the `.zip` or the `.tar.gz`.
 
-**Void Squadron**
-
 ```bash
 bash -c 'set -e; cd ~/Downloads; f=$(ls -t VoidSquadron-linux*.zip VoidSquadron-linux*.tar.gz 2>/dev/null | head -n 1); [ -n "$f" ] || { echo "No VoidSquadron-linux file in Downloads"; exit 1; }; d=$(mktemp -d VoidSquadron.XXXX); case "$f" in *.zip) unzip -q "$f" -d "$d"; tar -xzf "$d"/*.tar.gz -C "$d";; *) tar -xzf "$f" -C "$d";; esac; bash "$d"/VoidSquadron/install.sh'
-```
-
-**Royal Rescue**
-
-```bash
-bash -c 'set -e; cd ~/Downloads; f=$(ls -t RoyalRescue-linux*.zip RoyalRescue-linux*.tar.gz 2>/dev/null | head -n 1); [ -n "$f" ] || { echo "No RoyalRescue-linux file in Downloads"; exit 1; }; d=$(mktemp -d RoyalRescue.XXXX); case "$f" in *.zip) unzip -q "$f" -d "$d"; tar -xzf "$d"/*.tar.gz -C "$d";; *) tar -xzf "$f" -C "$d";; esac; bash "$d"/RoyalRescue/install.sh'
 ```
 
 ## Run from the terminal
 
 After installing, type the game's command:
 
-**Void Squadron**
-
 ```bash
 voidsquadron
-```
-
-**Royal Rescue**
-
-```bash
-royalrescue
 ```
 
 If your terminal says the command is not found, use the full path, for example `~/.local/bin/voidsquadron`. In fish, `fish_add_path ~/.local/bin` fixes it for good.
@@ -118,8 +87,6 @@ pip install pygame-ce
 cd void-squadron
 python void_squadron.py
 ```
-
-For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 
 ## Controls (keyboard)
 
@@ -171,20 +138,10 @@ gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -f -- ~/.local/bin/voidsquadron
 
 **This permanently deletes your saves, scores and settings.** If you added songs to a `my_music` folder inside the game's folder, copy them somewhere else first.
 
-**Void Squadron**
-
 ```bash
 rm -rf ~/.local/share/VoidSquadron
 rm -f ~/.local/share/applications/VoidSquadron.desktop
 rm -f ~/.local/bin/voidsquadron
-```
-
-**Royal Rescue**
-
-```bash
-rm -rf ~/.local/share/RoyalRescue
-rm -f ~/.local/share/applications/RoyalRescue.desktop
-rm -f ~/.local/bin/royalrescue
 ```
 
 These commands remove a game installed with `install.sh`. Log out and back in if it still shows in your app launcher. You can also delete the files you downloaded or cloned.
@@ -199,7 +156,7 @@ Press and hold the app icon, then choose **Uninstall**. This erases its saved pr
 
 ## Builds
 
-Each push builds both games for Windows, Linux and Android. Open **Actions**, choose the latest run and download the files under **Artifacts**.
+Each push builds the game for Windows, Linux and Android. Open **Actions**, choose the latest run and download the files under **Artifacts**.
 
 ## About the maker
 

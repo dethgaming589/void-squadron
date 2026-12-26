@@ -2,11 +2,7 @@
 # Installs the game and adds it to your app launcher. Run:  bash install.sh
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
-if [ -e "$here/royal_rescue.py" ] || [ -e "$here/RoyalRescue" ]; then
-    name=RoyalRescue title="Royal Rescue" source=royal_rescue.py
-else
-    name=VoidSquadron title="Void Squadron" source=void_squadron.py
-fi
+name=VoidSquadron title="Void Squadron" source=void_squadron.py
 
 if [ -f "$here/$source" ]; then          # downloaded as source: build it first
     cd "$here"
@@ -42,7 +38,7 @@ StartupWMClass=$name
 Terminal=false
 ENTRY
 command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" || true
-# a short command for the terminal: voidsquadron or royalrescue
+# a short command for the terminal: voidsquadron
 short="$(echo "$name" | tr '[:upper:]' '[:lower:]')"
 mkdir -p "$HOME/.local/bin"
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$folder/$name" > "$HOME/.local/bin/$short"
