@@ -1047,6 +1047,27 @@ def mouse_button(event):
     return [press(key) for key in keys]
 
 
+pad_held = set()  # controller inputs that are already down
+
+
+def note_pad(event, found):
+    """Show controller pictures after a fresh press. A stick that rests off-center or stays held does not count."""
+    global using_pad
+    for code, down in found[1]:
+        key = (found[0], code)
+        if not down:
+            pad_held.discard(key)
+            continue
+        if key in pad_held:
+            continue
+        if event.type in (pygame.CONTROLLERAXISMOTION, pygame.JOYAXISMOTION):
+            reach = event.value if event.type == pygame.JOYAXISMOTION else event.value / 32767
+            if abs(reach) < 0.75:
+                continue  # a small wobble
+        pad_held.add(key)
+        using_pad = True
+
+
 def translate(events):
     """Turn taps on the buttons into ordinary key presses."""
     global saw_touch, using_pad, mouse_mode, cursor
@@ -1066,15 +1087,18 @@ def translate(events):
             continue
         found = pad_inputs(event)
         if found is not None:
+            note_pad(event, found)
             for code, down in found[1]:
-                using_pad = using_pad or down
                 mouse_mode = mouse_mode and not down
                 out += pad_press(found[0], code, down)
             continue
         if event.type == pygame.MOUSEMOTION and not getattr(event, "touch", False):
             cursor, mouse_mode = to_game(*event.pos), True
+            if sum(map(abs, getattr(event, "rel", (0, 0)))) > 3:  # you picked up the mouse
+                using_pad = False
         if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and not getattr(event, "touch", False) \
                 and not touch_mode():
+            using_pad = False
             out += mouse_button(event)
             continue
         if event.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
@@ -1084,6 +1108,7 @@ def translate(events):
             using_pad = False
             finger, (x, y) = event.finger_id, to_game(event.x * window.get_width(), event.y * window.get_height())
         elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and not getattr(event, "touch", False):
+            using_pad = False
             finger, (x, y) = "mouse", to_game(*event.pos)  # lets you try the buttons with a mouse
         else:
             if event.type == pygame.KEYDOWN:
@@ -1153,6 +1178,7 @@ def menu_events(rows):
         if found is None:
             events += translate([event])
             continue
+        note_pad(event, found)
         for code, down in found[1]:
             if not down:
                 continue
