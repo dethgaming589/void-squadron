@@ -125,7 +125,7 @@ python void_squadron.py
 
 ## On an Android phone
 
-Download the APK from the latest run under **Actions**, under **Artifacts**. If an older copy is installed, uninstall it first, because each build is signed differently. Turn the phone upright or sideways: the game fits the whole screen either way (your phone's auto-rotate must be on). Tap menus directly, or use the buttons on the glass.
+Open the latest run under **Actions** and, under **Artifacts**, download **VoidSquadron.apk**. It is the app itself, with no zip to open. If an older copy is installed, uninstall it first, because each build is signed differently. Turn the phone upright or sideways: the game fits the whole screen either way (your phone's auto-rotate must be on). Tap menus directly, or use the buttons on the glass.
 
 ![The game on an Android phone, upright and sideways](media/phone.png)
 

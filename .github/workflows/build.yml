@@ -73,8 +73,10 @@ jobs:
           python3 android/bake_audio.py ${{ matrix.game.script }} apk/audio.dat
           chmod -R 777 apk
           docker run --rm --volume "$PWD/apk":/home/user/hostcwd --volume "$PWD/android/build_apk.py":/home/user/build_apk.py:ro --entrypoint python3 kivy/buildozer /home/user/build_apk.py android debug
-      - uses: actions/upload-artifact@v4
+      # one file with a plain name, downloaded as it is instead of inside a zip
+      - run: cp apk/bin/*.apk ${{ matrix.game.name }}.apk
+      - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.game.name }}-android-apk
-          path: ${{ matrix.game.folder }}/apk/bin/*.apk
+          path: ${{ matrix.game.folder }}/${{ matrix.game.name }}.apk
+          archive: false
           if-no-files-found: error
