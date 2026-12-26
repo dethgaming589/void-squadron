@@ -3,6 +3,8 @@ import json
 import math
 import os
 import random
+import shutil
+import subprocess
 import sys
 import time
 import weakref
@@ -364,6 +366,44 @@ try:
         settings.update(json.load(file))
 except (OSError, ValueError):
     pass  # first run, or an unreadable file: use the defaults
+# AMD FSR and NVIDIA Image Scaling are applied by gamescope (Linux), so the game starts itself inside it
+GPU_UPSCALERS = {"AMD FSR": "fsr", "NVIDIA NIS": "nis"}
+CAN_GPU_UPSCALE = sys.platform.startswith("linux") and not ON_PHONE
+IN_GAMESCOPE = "GAMESCOPE_WAYLAND_DISPLAY" in os.environ or "GAME_IN_GAMESCOPE" in os.environ
+
+
+def gamescope_command(screen_size, style):
+    """Draw at two thirds of the monitor's size and let the graphics card scale that up."""
+    wide, tall = screen_size
+    game = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
+    return ["gamescope", "-w", str(wide * 2 // 3), "-h", str(tall * 2 // 3), "-W", str(wide), "-H", str(tall),
+            "-F", GPU_UPSCALERS[style], "-f", "--"] + game
+
+
+def run_in_gamescope():
+    """Play through gamescope if Settings asks for it. Carries on normally if that is not possible."""
+    style = settings.get("upscaler")
+    if style not in GPU_UPSCALERS or not CAN_GPU_UPSCALE or IN_GAMESCOPE or not shutil.which("gamescope"):
+        return
+    pygame.display.init()
+    command = gamescope_command(pygame.display.get_desktop_sizes()[0], style)
+    pygame.display.quit()
+    env = dict(os.environ, GAME_IN_GAMESCOPE="1", PYINSTALLER_RESET_ENVIRONMENT="1")
+    if getattr(sys, "frozen", False):  # a built game points at its own libraries; gamescope needs the system's
+        env.pop("LD_LIBRARY_PATH", None)
+        if "LD_LIBRARY_PATH_ORIG" in env:
+            env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+    started = time.time()
+    try:
+        code = subprocess.call(command, env=env)
+    except OSError:
+        return
+    if code == 0 or time.time() - started > 15:
+        sys.exit(code)  # you played and quit
+
+
+if __name__ == "__main__":
+    run_in_gamescope()
 if settings["display"] not in ("Windowed", "Full screen", "Hybrid"):
     settings["display"] = "Windowed"
 if not (settings["resolution"] == "Auto" or all(n.isdigit() and int(n) > 0 for n in str(settings["resolution"]).split("x"))
@@ -508,7 +548,17 @@ def fill_edges():
 hit_shake = [0]  # frames of shaking left after a hit
 
 
-UPSCALERS = ["Sharp", "Even pixels", "Smooth", "Pixel art"]
+UPSCALERS = ["Sharp", "Even pixels", "Smooth", "Pixel art"] + (list(GPU_UPSCALERS) if CAN_GPU_UPSCALE else [])
+
+
+def upscaler_name():
+    """What the Settings line says, including what is still needed for a graphics card upscaler."""
+    style = settings["upscaler"]
+    if style not in GPU_UPSCALERS:
+        return style
+    if not shutil.which("gamescope"):
+        return style + " (needs gamescope)"
+    return style if IN_GAMESCOPE else style + " (restart game)"
 
 
 def upscale(picture, size):
@@ -1216,7 +1266,7 @@ def settings_page():
                  "9 - Back to title",
                  "0 - Save and sleep",
                  f"V - Screen shake: {'On' if settings['shake'] else 'Off'}",
-                 f"P - Upscaler: {settings['upscaler']}",
+                 f"P - Upscaler: {upscaler_name()}",
                  "Q - " + ("Press again to quit (unsaved run is lost)" if leaving else "Back to desktop")]
         small = ToonFont(None, 28)
         def write(line, y, color=(255, 255, 255), use=font):

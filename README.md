@@ -130,6 +130,10 @@ Press **P** in Settings, or click the **Upscaler** line, to choose how the pictu
 | Even pixels | Sharp, with pixels of equal width. Uses the most processing |
 | Smooth | Soft edges |
 | Pixel art | Rounds off stair steps (Scale2x) |
+| AMD FSR | Linux only. Uses AMD FSR 1 through gamescope. Also works on Intel and NVIDIA graphics |
+| NVIDIA NIS | Linux only. Uses NVIDIA Image Scaling through gamescope |
+
+For the last two, install gamescope (`sudo pacman -S gamescope` on Arch and CachyOS), choose one, then quit and start the game again. The game draws at two thirds of your screen's size and gamescope scales it up. Intel XeSS and NVIDIA DLSS cannot work with this game.
 
 It makes no difference in a window no larger than the game.
 
