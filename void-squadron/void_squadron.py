@@ -1898,7 +1898,7 @@ def draw_cabin(t):
 def draw_sleeper():
     """You, lying down with your head on the pillow."""
     standing = pygame.Surface((90, 90), pygame.SRCALPHA)
-    draw_explorer(45, 55, (0, 1), standing, asleep=True)
+    draw_explorer(45, 55, (0, 1), standing)
     standing = standing.subsurface(standing.get_bounding_rect()).copy()
     lying = pygame.transform.rotate(standing, -90)  # head towards the pillow
     screen.blit(lying, lying.get_rect(midright=(495, 414)))
@@ -2954,23 +2954,22 @@ def draw_tree(score):
 # m main, d main in shadow, l main highlight, s skin, v visor, w white, k dark, g metal, r red, b boots
 PIXEL_HEROES = [
     [  # Nova: a ranger with a swept helmet and a star badge
-        "......rr......", "....mllmmm....", "...mllmmmmm...", "..mvvvvvvvvm..", "..mskssssksm..",
-        "..mskssssksm..", "...dssbbssd...", "....kkkkkk....", "....kkkkk.....", "...mllmmmd....",
+        ".....rr.......", "....rlm.......", "...mmmmmm.....", "..mllmmmmm....", "..mlmvvvvvv...",
+        "..mmmvwvvvv...", "..dmmmsssss...", "...ddsssss....", "....kkkkk.....", "...mllmmmd....",
         "..smmmwmmdg...", "..smmwwwmdgg..", "...dmmwmmd....", "....ddddd....."],
     [  # Boulder: a wide guard in heavy armour
-        "....mmmmmm....", "...mllmmmmm...", "...mkvkkvkm...", "...mkvkkvkm...", "...dmmmmmmd...",
+        "....mmmmmm....", "...mllmmmmm...", "...mlvvvvvm...", "...mmvwwvvm...", "...dmmmmmmd...",
         ".gggkkkkkkggg.", "glllmmmmmmllmg", "glmmmmrrmmmmdg", "gmmmmrrrrmmmdg", ".ssmmmrrmmdss.",
         ".sskkkkkkkkss.", "...mmmmmmmd...", "...ddddddd....", "..............."],
     [  # Pip: a small hooded scout with a scarf
-        "......mm......", "....mllmmm....", "...mllmmmmm...", "...mssssssm...", "...mskssksm...",
-        "...mskssksm...", "...dssbbssd...", "....rrrrrr....", "..rrrmmmmr....", ".rr.mlmmmd....",
+        "......m.......", ".....mmm......", "....mlmmm.....", "...mllmmmm....", "...mlssssm....",
+        "...msskwskm...", "...dmsssssm...", "....rrrrrr....", "..rrrmmmmr....", ".rr.mlmmmd....",
         "....smmmmds...", "....kkkkkk....", "....dmmmmd....", ".............."],
     [  # Bolt: a round-headed robot
-        "......rr......", "......gg......", "...gggggggg...", "...gkkkkkkg...", "...gkvkkvkg...",
-        "...gkvkkvkg...", "...gggggggg...", "....kkkkk.....", "...mllmmmm....", "..gmmwvwmdg...",
+        "......r.......", "......g.......", "...gggggg.....", "..gwwggggg....", "..gwkkkkkkk...",
+        "..gggkvvkvk...", "..ggggggggg...", "....kkkkk.....", "...mllmmmm....", "..gmmwvwmdg...",
         "..gmmvvvmdgg..", "...mmmmmmd....", "....kddkk.....", ".............."],
 ]
-EYE_ROWS = [4, 2, 4, 4]  # where each character's eyes start
 LEGS = [["....mm..mm....", "....dd..dd....", "....bbb.bbb..."],   # standing
         [".....mmmm.....", "...dd....mm...", "..bbb.....bbb."]]   # striding
 PIXEL = 3
@@ -3006,13 +3005,13 @@ DRONE = [".d...........d.", "dmd...ggg...dmd", "dmmd.gmmmg.dmmd", "dllmmmlllmmml
          "..dmmwkmkwmmd..", "...dmmmmmmmd...", "....dmmymmd....", ".....dmymd.....", "......dmd......",
          ".......d......."]
 ALIENS = [  # one crystal creature for each row of the swarm
-    ["....lm.....", "...llmm....", "..llmmmm...", ".lwkmmkwm..", ".lwwmmwwmd.", "llmmmmmmmdd", ".lmkkkkmmd.",
+    ["....lm.....", "...llmm....", "..llmmmm...", ".lwkmmwkm..", ".lwwmmwwmd.", "llmmmmmmmdd", ".lmkkkkmmd.",
      "..lmmmmdd..", "...lmmdd...", "..d..d..d.."],
-    ["l.........d", "ll.......dd", ".llmmmmmmd.", ".lmmmmmmmd.", "lmwkmmmkwmd", "lmwwmmmwwmd", ".mmmmkmmmd.",
+    ["l.........d", "ll.......dd", ".llmmmmmmd.", ".lmmmmmmmd.", "lmwkmmmwkmd", "lmwwmmmwwmd", ".mmmmkmmmd.",
      "..dmmmmmd..", "..d.ddd.d..", ".d.......d."],
-    [".....l.....", "....lmd....", "..llmmmdd..", ".lmmmmmmmd.", "lmmwkmkwmmd", "lmmwwmwwmmd", "dmmmmmmmmmd",
+    [".....l.....", "....lmd....", "..llmmmdd..", ".lmmmmmmmd.", "lmmwkmwkmmd", "lmmwwmwwmmd", "dmmmmmmmmmd",
      ".dmmkkkmmd.", "..ddmmmdd..", "....ddd...."],
-    ["..lllllmm..", ".llmmmmmmd.", "llmmmmmmmmd", "lwwkmmmkwwd", "lwwwmmmwwwd", "mmmmmmmmmmd", ".dmmmmmmmd.",
+    ["..lllllmm..", ".llmmmmmmd.", "llmmmmmmmmd", "lwwkmmmwwkd", "lwwwmmmwwwd", "mmmmmmmmmmd", ".dmmmmmmmd.",
      ".md.mmd.dm.", "md..md..dmd"],
 ]
 WASP = ["....a...a....", ".....a.a.....", "....mmmmm....", "...mwkmkwm...", "...mmmmmmm...", "....kkkkk....",
@@ -3202,20 +3201,17 @@ def paint_hangar():
     screen.blit(cached("hangar", make), (0, 0))
 
 
-def draw_explorer(x, y, facing, surface=None, asleep=False):
+def draw_explorer(x, y, facing, surface=None):
     """Draw your character. (x, y) is the middle of the body."""
     pilot = ship["pilot"]
     step = (int(x + y) // 14) % 2  # the legs move as you walk
-    key = (pilot, step, facing[0] < 0, asleep)
+    key = (pilot, step, facing[0] < 0)
     if key not in hero_cache:
         main = PILOTS[pilot][4]
         colors = {"m": main, "d": shade_of(main, 0.62), "l": shade_of(main, 1.5), "s": (250, 196, 150),
                   "v": (90, 225, 255), "w": (255, 255, 255), "k": (52, 36, 70), "g": (170, 176, 196),
                   "r": (235, 64, 80), "b": (96, 58, 54)}
         rows = [row[:14] for row in PIXEL_HEROES[pilot]]
-        if asleep:  # the upper row of each eye closes
-            line = EYE_ROWS[pilot]
-            rows[line] = rows[line].replace("k", "s") if "s" in rows[line] else rows[line].replace("v", "k")
         rows = [row for row in rows if row.strip(".")] + LEGS[step]
         sprite = pixel_sprite(rows, colors)
         hero_cache[key] = pygame.transform.flip(sprite, facing[0] < 0, False)
@@ -5152,12 +5148,9 @@ def make_boss(level):
         if rng.random() < 0.3:
             row[rng.randrange(8)] = "b"  # a spike or a notch
         half.append(row)
-    half[3][3:8] = ["k", "k", "b", "b", "a"]  # brows, slanting down to the middle
-    half[4][3:8] = ["b", "w", "k", "k", "b"]
-    half[5][3:8] = ["a", "w", "w", "k", "a"]  # eyes
-    half[7][4:8] = ["b", "k", "k", "k"]
-    half[8][4:8] = ["k", "w", "k", "w"]  # a wide mouth with teeth
-    half[9][5:8] = ["k", "k", "k"]
+    for y in (4, 5):  # eyes
+        half[y][4:8] = ["b", "w", "w" if y == 4 else "k", "a"]
+    half[8][6:8] = ["k", "k"]  # mouth
     grid = ["".join(row + row[::-1]) for row in half]
     grid = smooth_grid(smooth_grid(grid))  # four times as fine, with the stair steps rounded off
 
