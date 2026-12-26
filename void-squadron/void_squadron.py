@@ -2688,6 +2688,29 @@ def save_settings():
         pass  # could not save: the choice still works until you quit
 
 
+def skip_song():
+    """The Next song button: your folder's next file, or the game's next tune."""
+    global song_length
+    if not settings["music"]:
+        return
+    if custom_on:
+        next_song()
+        return
+    if settings["song"] in LEVEL_SONGS:  # one chosen song: move your choice down the list
+        settings["song"] = LEVEL_SONGS[(LEVEL_SONGS.index(settings["song"]) + 1) % len(LEVEL_SONGS)]
+    else:
+        song_length = 0  # count this one as finished
+    play_music(wanted)
+
+
+def playing_title():
+    """What to call the game tune you are hearing."""
+    name = str(now_playing)
+    if name.startswith("level "):
+        return LEVEL_SONGS[int(name[6:])]
+    return f"{name.title()} tune {turn.get(name, 0) % len(TRACKS[name]) + 1}" if name in TRACKS else ""
+
+
 def music_menu():
     """Choose between the game's music and your own. Returns False if the window is closed."""
     global song_number
@@ -2718,8 +2741,8 @@ def music_menu():
             elif key == pygame.K_5:
                 settings["keep_song"] = not settings["keep_song"]
                 play_music(wanted)
-            elif key == pygame.K_2 and custom_on:
-                next_song()
+            elif key == pygame.K_2:
+                skip_song()
             elif key == pygame.K_3:
                 if not type_folder():
                     return False
@@ -2732,11 +2755,6 @@ def music_menu():
                     play_music(wanted)
             save_settings()
         screen.fill((12, 14, 32))
-        def write_path(words, y):
-            art = pygame.font.Font(None, 13).render(words, False, (255, 255, 255))
-            art = pygame.transform.scale(art, (art.get_width() * DOT, art.get_height() * DOT))
-            screen.blit(art, art.get_rect(center=(WIDTH // 2, y)))
-
         small = ToonFont(None, 26)
         def write(line, y, color=(255, 255, 255), use=font):
             text = use.render(line, True, color)
@@ -2753,12 +2771,14 @@ def music_menu():
         folder = settings["music_folder"]
         write("Folder:", 390, (170, 190, 230), small)
         for row in range(0, len(folder), 34):
-            write_path(folder[row:row + 34], 418 + row // 34 * 30)
+            write(folder[row:row + 34], 418 + row // 34 * 26, use=small)
         count = len(song_list())
         if not settings["music"]:
             status = "Music is turned off in Settings"
         elif custom_on:
             status = f"Now playing: {song_name[:40]}"
+        elif settings["music_source"] == "Game" and playing_title():
+            status = f"Now playing: {playing_title()}"
         else:
             status = f"{count} songs found" if count else "No songs yet: add mp3, ogg, wav or flac files"
         write(status, 510, (170, 240, 120), small)
