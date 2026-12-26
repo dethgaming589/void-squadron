@@ -1576,14 +1576,15 @@ class Firearm:
         """Pick up whatever is chosen in the hangar, with a full magazine if it changed."""
         mags, quick = (extra["mags"], extra["reload"]) if self.slot == "gun" else (0, 0)  # shop upgrades
         learned = extra["skills"] if self.slot == "gun" else set()
-        build = (ship[self.slot], ship["mod"], mags, quick, 28 in learned, 29 in learned)
+        build = (ship[self.slot], ship["mod"], mags, quick, *(n in learned for n in (28, 29, 58, 59)))
         if build != self.build:
             self.build = build
             self.gun, self.mod = GUNS[build[0]], GUN_MODS[build[1]]
             self.size = max(1, round(self.gun["mag"] * self.mod[1])) if self.gun["mag"] else 0
             self.size += math.ceil(self.size * 0.5 * mags)  # half a magazine more for each level
             self.size += math.ceil(self.size * 0.25) if 28 in learned else 0
-            self.quick = (1 - 0.2 * quick) * (0.85 if 29 in learned else 1)
+            self.size += math.ceil(self.size * 0.25) if 58 in learned else 0
+            self.quick = (1 - 0.2 * quick) * (0.85 if 29 in learned else 1) * (0.85 if 59 in learned else 1)
             self.ammo, self.wait, self.loading, self.queued, self.heat, self.flash = self.size, 0, 0, 0, 0.0, 0
 
     def refill(self):
@@ -3262,7 +3263,23 @@ TREE = {
     # page 5
     "BEAM": ["Fast missiles", "Long beam", "Wide light"],           # 37 38 39
     "EXPLORER": ["Tough suit", "Cave hunter", "Loot finder"],       # 40 41 42
+    # page 6
+    "TRIPLE": ["Triple charge", "Triple time", "Triple power"],     # 43 44 45
+    "TIME": ["Slow charge", "Slow time", "Boss freeze"],            # 46 47 48
+    "GUARD": ["Shield charge", "Shield time", "Shield refill"],     # 49 50 51
+    # page 7
+    "LIGHT": ["Light charge", "Hot light", "Light refill"],         # 52 53 54
+    "ARSENAL": ["Warheads", "Missile refill", "Clone charge"],      # 55 56 57
+    "AMMO": ["Deep magazine", "Speed loader", "Sharpshooter"],      # 58 59 60
+    # page 8
+    "BANK": ["Rich bosses", "Lucky score", "Member price"],         # 61 62 63
+    "LIVES": ["Spare life", "Second spare", "Life saver"],          # 64 65 66
+    "HERO": ["Big heart", "Quick boots", "Rapid blaster"],          # 67 68 69
+    # page 9
+    "HUNTER": ["Warden breaker", "Special charge", "Dash charge"],  # 70 71 72
 }
+CHARGE_SKILLS = {"Z Triple": 43, "X Slow": 46, "C Shield": 49, "V Light": 52, "N Clone": 57}  # recharge sooner
+LASTING_SKILLS = {"Z Triple": (44, 1.5), "X Slow": (47, 1.5), "C Shield": (50, 1.25)}          # run longer
 TREE_PAGES = (len(TREE) + 2) // 3
 
 
@@ -3273,7 +3290,8 @@ def tree_columns():
 
 def store_price(number):
     price = STORE[number][1]
-    return price * 4 // 5 if 34 in extra["skills"] else price
+    price = price * 4 // 5 if 34 in extra["skills"] else price
+    return price * 9 // 10 if 63 in extra["skills"] else price
 
 
 def new_extra():
@@ -3294,7 +3312,7 @@ def buy(number, score):
     if needs_previous and number - 1 not in extra["skills"]:
         return
     extra["skills"].add(number)
-    if number == 7:
+    if number in (7, 64, 65):
         extra["lives"] += 1
 
 
@@ -3804,6 +3822,51 @@ MORE_PILOTS = [
         "...hsksskhh.g.", "...h.ssss.hbg.", "...hh.ss...b..", "...mmbmmmm.b..", "..smmmbmmms...",
         "..smmmmbmms...", "....kkkkbk....", "....dmmmmd....", ".............."]),
 ]
+
+# twenty more, each put together from a head and a body
+NEW_HEADS = {
+    "visor": ["....gggggg....", "...gmmmmmmg...", "..gmmmmmmmmg..", "..kvvvvvvvvk..", "...vwwvvvvv...", "...ssssssss...", "....skkks....."],
+    "straw": ["......yy......", "....yyyyyy....", "...yyrrrryy...", ".yyyyyyyyyyyy.", "...hsssssh....", "...sksssks....", "....sssss....."],
+    "buns": ["..hh......hh..", ".hhhh....hhhh.", "..hhhhhhhhhh..", "...hhhhhhhh...", "...hsssssshh..", "...sskssksh...", "....ssrss....."],
+    "goggles": ["....hhhhhh....", "...hhhhhhhh...", "..kkkkkkkkkk..", "..kwwkkkwwkk..", "...kkssssk....", "...sskssks....", "....sssss....."],
+    "bald": [".....ssss.....", "....ssssss....", "...sswsssss...", "...ssssssss...", "...sskssks....", "...ssssssss...", "....sskks....."],
+    "toque": ["...wwwwwwww...", "..wwwwwwwwww..", "...wwwwwwww...", "...gggggggg...", "...hsssssh....", "...sksssks....", "....ssrss....."],
+    "eyepatch": [".....mmmm.....", "...mmmyymmm...", "..mmmmmmmmmm..", "...rrrrrrrr...", "...skkssssh...", "...skkssksh...", "....shhhs....."],
+    "antlers": [".bb........bb.", "..b.b....b.b..", "...bbb..bbb...", "....hhhhhh....", "...hsssssshh..", "...sskssksh...", "....sssss....."],
+    "jester": [".y..........y.", ".mm........rr.", "..mmm....rrr..", "...mmmmrrrr...", "...ssssssss...", "...skwsskws...", "....srrrs....."],
+    "dome": ["....wwwwww....", "...wggggggw...", "..wgvvvvvvgw..", "..wgvwvvvvgw..", "..wgvsssssgw..", "..wgvksskvgw..", "...wggggggw..."],
+}
+NEW_BODIES = {
+    "jacket": [".....rrr......", "...mmkwkmm....", "..mmmkwkmmm...", "..smmkwkmms...", "..smmmkmmms...", "....kkyykk....", "....dmmmmd...."],
+    "overalls": ["......ss......", "...wwgwwgww...", "..wwwggggwww..", "..swggyyggws..", "..sgggggggs...", "....gggggg....", "....ggddgg...."],
+    "robe": [".....yyy......", "...mmmymmm....", "..mmmmymmmm...", "..smmmymmms...", "..mmmyyymmm...", "..mmmmymmmm...", "..ddddddddd..."],
+    "armor": [".....ggg......", "..gglllllgg...", "..gmmlllmmg...", "..smmrlrmms...", "..smmmrmmms...", "....gkggkg....", "....mmddmm...."],
+    "apron": [".....rr.......", "...mmwwwmm....", "..mmwwwwwmm...", "..smwwkwwms...", "..smwwwwwms...", "....wwwwww....", "....mmddmm...."],
+    "vest": ["......ss......", "...wmmsmmw....", "..wwmmsmmww...", "..swmmymmws...", "..smmmymmms...", "....bbyybb....", "....kkkkkk...."],
+}
+for name, hearts, speed, gap, color, special, skin, head, body in (
+        ("Nyx the Hacker", 3, 5, 11, (90, 220, 170), 2, (236, 180, 136), "visor", "jacket"),
+        ("Bram the Farmer", 5, 3, 17, (80, 110, 200), 1, (206, 148, 102), "straw", "overalls"),
+        ("Lyra the Singer", 3, 5, 13, (230, 80, 170), 3, (150, 98, 68), "buns", "robe"),
+        ("Oz the Tinker", 3, 4, 12, (180, 130, 60), 0, (250, 214, 184), "goggles", "apron"),
+        ("Pax the Monk", 4, 5, 14, (230, 130, 40), 2, (186, 128, 92), "bald", "robe"),
+        ("Cora the Chef", 4, 4, 14, (200, 60, 60), 1, (250, 196, 150), "toque", "apron"),
+        ("Ivo the Pirate", 4, 4, 13, (150, 40, 50), 0, (206, 148, 102), "eyepatch", "vest"),
+        ("Tess the Racer", 2, 6, 10, (240, 60, 60), 3, (236, 180, 136), "visor", "vest"),
+        ("Moss the Druid", 4, 3, 13, (70, 140, 80), 2, (104, 68, 50), "antlers", "robe"),
+        ("Finn the Jester", 2, 6, 11, (130, 80, 210), 3, (250, 214, 184), "jester", "jacket"),
+        ("Noor the Explorer", 4, 4, 14, (220, 225, 240), 0, (186, 128, 92), "dome", "armor"),
+        ("Gus the Fisher", 5, 3, 18, (230, 200, 60), 1, (250, 196, 150), "straw", "jacket"),
+        ("Yuki the Frost", 3, 4, 11, (120, 200, 240), 2, (250, 214, 184), "buns", "armor"),
+        ("Axel the Welder", 5, 3, 16, (110, 120, 140), 1, (150, 98, 68), "goggles", "overalls"),
+        ("Sol the Drifter", 3, 5, 12, (170, 100, 50), 3, (206, 148, 102), "straw", "vest"),
+        ("Bix the Droid", 4, 4, 12, (90, 170, 190), 0, (170, 185, 210), "dome", "jacket"),
+        ("Kade the Hunter", 4, 5, 12, (100, 90, 60), 0, (104, 68, 50), "eyepatch", "armor"),
+        ("Vera the Doctor", 4, 4, 15, (236, 240, 250), 1, (236, 180, 136), "toque", "jacket"),
+        ("Rhea the Ranger", 3, 6, 13, (60, 130, 110), 3, (150, 98, 68), "antlers", "vest"),
+        ("Zane the Drummer", 3, 5, 9, (60, 60, 90), 2, (186, 128, 92), "jester", "vest")):
+    MORE_PILOTS.append(((name, hearts, speed, gap, color), special, skin,
+                        NEW_HEADS[head] + NEW_BODIES[body] + [".............."]))
 HERO_SPECIAL = [0, 1, 2, 3]  # which of the four special moves each character has
 HERO_SKIN = [(250, 196, 150)] * 4
 for stats, special, skin, art in MORE_PILOTS:
@@ -3823,7 +3886,7 @@ def use_power(p, key, hearts, here, enemies, spot):
     """Use an ability if it is ready. spot(enemy) gives that enemy's (x, y). Returns your hearts."""
     skills, pilot = extra["skills"], HERO_SPECIAL[ship["pilot"]]
     if key == pygame.K_z and p["Z"] == 0:
-        p["Z"] = 420 if 20 in skills else 600
+        p["Z"] = int((420 if 20 in skills else 600) * (0.8 if 71 in skills else 1))
         strong = 19 in skills
         if pilot == 0:    # Nova: destroy everything close by
             reach = 200 if strong else 130
@@ -3840,7 +3903,7 @@ def use_power(p, key, hearts, here, enemies, spot):
             hearts = min(p["max"], hearts + 1)
         sfx("power")
     elif key == pygame.K_x and p["X"] == 0:
-        p["X"] = 60 if 22 in skills else 120
+        p["X"] = int((60 if 22 in skills else 120) * (0.75 if 72 in skills else 1))
         p["dash"] = 16 if 23 in skills else 10
         sfx("missile")
     elif key == pygame.K_c and p["C"] == 0 and hearts < p["max"]:
@@ -4175,7 +4238,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                 before = powers["Z"]
                 hearts = use_power(powers, event.key, hearts, (x, feet - 18), crawlers, spot)
                 if fighting and powers["Z"] > before:  # your special also hurts the boss
-                    boss["health"] -= 4 * (WARDEN_DAMAGE + (41 in extra["skills"]))
+                    boss["health"] -= 4 * (WARDEN_DAMAGE + (41 in extra["skills"]) + (70 in extra["skills"]))
 
         keys = steer(pygame.key.get_pressed(),
                      x - int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2))))
@@ -4236,7 +4299,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             damage = shot_boss(bullets, weapon.booms, lambda b: abs(b["x"] - boss["x"]) < 50
                                and boss["feet"] - 95 < b["y"] < boss["feet"])
             if damage:
-                boss["health"] -= (WARDEN_DAMAGE + (41 in extra["skills"])) * damage
+                boss["health"] -= (WARDEN_DAMAGE + (41 in extra["skills"]) + (70 in extra["skills"])) * damage
                 boss["hurt"] = 5
                 sfx("boom")
             if not powers["freeze"]:
@@ -5240,6 +5303,9 @@ def run_surface(score, dark=None):
     hearts += 1 if 40 in extra["skills"] else 0
     speed += 1 if 14 in extra["skills"] else 0
     fire_gap -= 5 if 15 in extra["skills"] else 0
+    hearts += 1 if 67 in extra["skills"] else 0
+    speed += 1 if 68 in extra["skills"] else 0
+    fire_gap = max(3, fire_gap - (2 if 69 in extra["skills"] else 0))
     if dark:
         hearts = 3
     if dark == "side" or (not dark and (score // POINTS_PER_LEVEL) % len(PLANETS) % 2 == 1):  # Venus, Mars...
@@ -6342,6 +6408,10 @@ while running:
                                 cooldown[name] = int(cooldown[name] * 0.75)
                             if name == "V Light" and 38 in extra["skills"]:
                                 active[name] = int(active[name] * 1.5)
+                            if CHARGE_SKILLS.get(name) in extra["skills"]:
+                                cooldown[name] = int(cooldown[name] * 0.75)
+                            if name in LASTING_SKILLS and LASTING_SKILLS[name][0] in extra["skills"]:
+                                active[name] = int(active[name] * LASTING_SKILLS[name][1])
                             if name == "N Clone":
                                 if 10 in extra["skills"]:
                                     cooldown[name] //= 2
@@ -6402,7 +6472,7 @@ while running:
                     if dist < (55 if boss else 24):
                         missiles.remove(m)
                         if boss:
-                            boss["health"] -= 4 if 16 in extra["skills"] else 2
+                            boss["health"] -= (4 if 16 in extra["skills"] else 2) + (55 in extra["skills"])
                         else:
                             t.update(new_blob())
                             targets.remove(t)
@@ -6415,16 +6485,18 @@ while running:
 
             # --- Boss movement and damage ---
             if boss:
-                move_boss(boss, player_x, slow * (0.75 if 31 in extra["skills"] else 1))
+                move_boss(boss, player_x, slow * (0.75 if 31 in extra["skills"] else 1)
+                          * (0.5 if 48 in extra["skills"] and active["X Slow"] else 1))
+                harder = (1.2 if 60 in extra["skills"] else 1) * (1.25 if 45 in extra["skills"] and active["Z Triple"] else 1)
                 up = HEIGHT - 70 - boss["y"]
                 for lean, time_left in shots:
                     if time_left == BEAM_TIME - 1 and min(abs(boss["x"] - gx - lean * up) for gx in gun_positions()) < 65:
-                        boss["health"] -= (2 if 2 in extra["skills"] else 1) * (1.5 if 30 in extra["skills"] else 1)
+                        boss["health"] -= (2 if 2 in extra["skills"] else 1) * (1.5 if 30 in extra["skills"] else 1) * harder
                 wide = 75 if 3 in extra["skills"] else 62
-                boss["health"] -= (2 if 2 in extra["skills"] else 1) * (1.5 if 30 in extra["skills"] else 1) * shot_boss(
+                boss["health"] -= (2 if 2 in extra["skills"] else 1) * (1.5 if 30 in extra["skills"] else 1) * harder * shot_boss(
                     slugs, arsenal.booms, lambda b: near_path(b, boss["x"], boss["y"], wide + b["blast"] // 4))
                 if active["V Light"] and abs(boss["x"] - player_x) < (140 if 39 in extra["skills"] else 110):
-                    boss["health"] -= 0.24 if 17 in extra["skills"] else 0.12
+                    boss["health"] -= (0.24 if 17 in extra["skills"] else 0.12) * (1.5 if 53 in extra["skills"] else 1)
                 if boss["y"] > HEIGHT - 110:
                     if active["C Shield"]:
                         boss["y"] = 130  # the shield shoves it back
@@ -6433,13 +6505,16 @@ while running:
                         game_over = True
                 if boss["health"] <= 0:
                     boss = None
-                    extra["credits"] += 30 if 36 in extra["skills"] else 0
+                    extra["credits"] += (30 if 36 in extra["skills"] else 0) + (30 if 61 in extra["skills"] else 0)
+                    for number, name in ((51, "C Shield"), (54, "V Light"), (56, "B Missile")):
+                        if number in extra["skills"]:  # ready again after a boss
+                            cooldown[name] = 0
                     score = max(score + POINTS_PER_LEVEL - BOSS_AT, next_boss * POINTS_PER_LEVEL)  # on to the next level
                     next_boss = min(MAX_LEVEL, -(-level_of(score) // BOSS_EVERY) * BOSS_EVERY)  # the next 3rd level
 
         while score >= extra["next_life"]:
             extra["lives"] += 1
-            extra["next_life"] += 40 if 9 in extra["skills"] else LIFE_EVERY
+            extra["next_life"] += (40 if 9 in extra["skills"] else LIFE_EVERY) - (5 if 66 in extra["skills"] else 0)
 
         if not game_over:
             blown_up = False
@@ -6466,6 +6541,8 @@ while running:
             extra["credits"] += score - last_score
             if 35 in extra["skills"]:  # half as much again
                 extra["credits"] += score // 2 - last_score // 2
+            if 62 in extra["skills"]:
+                extra["credits"] += score // 4 - last_score // 4
             add_score(score, PILOTS[ship["pilot"]][0], extra["run"])  # auto-save the top scores
             sfx("boom")
         last_score = score
