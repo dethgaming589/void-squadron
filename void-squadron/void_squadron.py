@@ -1239,7 +1239,7 @@ def settings_page():
                 return True
             elif event.key == pygame.K_0:
                 if not on_title and not globals().get("in_hangar") and not globals().get("game_over"):
-                    globals()["sleep_requested"] = True
+                    globals()["sleep_requested"] = globals()["sleep_to_settings"] = True
                     screen.blit(frozen, (0, 0))
                     fingers.clear()
                     return True
@@ -1876,6 +1876,7 @@ def load_save():
 SHOW_BUTTONS = False  # change to True to see the in-game and touch buttons again
 SAVE_BUTTON = pygame.Rect(10, 118, 116, 32)
 sleep_requested = False  # set by the Save button
+sleep_to_settings = False  # you saved from Settings, so go back there afterwards
 
 
 def slab(art, color, x, y, wide, tall):
@@ -6496,6 +6497,9 @@ while running:
                 if not run_sleep(save_run(score, next_boss)):
                     break
                 saved_note = 0
+                if sleep_to_settings and not settings_menu():
+                    break
+            sleep_to_settings = False
 
         if infecting:  # pulled into a dark hole
             prize = run_dark_hole(level_of(score))
