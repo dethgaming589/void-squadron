@@ -41,7 +41,7 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 
 **Danger zones**
 - **Voids:** Crystal Swarm, Comet Wasps, survival or an infected boss. Three hits ends your run.
-- **Dark holes:** harder planet rounds with bonus loot
+- **Dark holes:** harder planet rounds with bonus loot, where dying ends your run
 
 **On the ground**
 - Top-down adventures and side-scrolling caverns, each cavern guarded by a boss

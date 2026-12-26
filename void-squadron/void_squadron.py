@@ -2881,7 +2881,7 @@ def draw_hologram(score):
     number = score // POINTS_PER_LEVEL
 
     name, stars_in_it, lines = CONSTELLATIONS[number % len(CONSTELLATIONS)]
-    spots = [(82 + sx * 78, 370 + sy * 73) for _, sx, sy in stars_in_it]  # small, in the bottom left corner of the glass
+    spots = [(82 + sx * 75, 370 + sy * 70) for _, sx, sy in stars_in_it]  # small, in the bottom left corner of the glass
     area = small_font.render(name.upper(), True, (190, 250, 255)).get_rect(midleft=(34, 348))
     for (star, _, _), (x, y) in zip(stars_in_it, spots):
         area.union_ip((x - 8, y - 8, 16, 16))
@@ -3030,7 +3030,7 @@ def draw_cockpit():
         sx, sy, k = project(hole["spot"][0], hole["spot"][1], player_x)
         draw_dark_hole(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
         button_prompt("UP", "to enter the dark hole", (WIDTH // 2, 278), (200, 160, 255), ToonFont(None, 22))
-        risk = ToonFont(None, 24).render("Harder planet round - bonus loot", True, (255, 210, 120))
+        risk = ToonFont(None, 24).render("Bonus loot - dying ends your run", True, (255, 210, 120))
         screen.blit(risk, risk.get_rect(center=(WIDTH // 2, 300)))
     if boss:
         sx, sy, k = project(boss["x"], boss["y"], player_x)
@@ -4456,8 +4456,6 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             return 2 if 18 in extra["skills"] and not dark else 1
         if x > parked_x + 80:
             left_ship = True
-        if hearts <= 0 and dark:
-            return 0  # three hits: no bonus, but your run goes on
         if hearts <= 0 and extra["lives"]:  # spend an extra life and carry on
             extra["lives"] -= 1
             hearts, safe = powers["max"], 150
@@ -4468,6 +4466,8 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
 
         # the camera follows you, and stays inside the boss room once the door has shut
         cam = int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2)))
+        if hearts <= 0 and dark:  # dying in a dark hole ends the whole run
+            return -1 if explode(int(x - cam), int(feet - 18)) else None
         draw_cave(cam, floor, color, rock, pits, ledges)
         if boss["health"] <= 0:
             draw_chest(chest.move(-cam, 0))
@@ -5274,7 +5274,7 @@ def portal_scene(dark):
 
 
 def run_dark_hole(level):
-    """A harder planet round, top-down or side-scrolling. Returns lives won, or None if closed."""
+    """A harder planet round. Returns lives won, -1 if you die, or None if closed."""
     if not portal_scene(True):
         return None
     style = random.choice(["top", "side"])
@@ -5514,8 +5514,8 @@ def run_surface(score, dark=None):
 
         if not parked.collidepoint(x, y):
             left_ship = True
-        if hearts <= 0 and dark:
-            return 0  # three hits: no bonus, but your run goes on
+        if hearts <= 0 and dark:  # dying in a dark hole ends the whole run
+            return -1 if explode(int(x), int(y)) else None
         if hearts <= 0 and extra["lives"]:  # spend an extra life and carry on
             extra["lives"] -= 1
             hearts, safe = powers["max"], 150
@@ -6778,7 +6778,11 @@ while running:
             prize = run_dark_hole(level_of(score))
             if prize is None:
                 break
-            extra["lives"] += prize
+            if prize < 0:  # died in the dark hole: game over, spare lives and all
+                extra["lives"], warp["spare"] = 0, 0
+                game_over = blown_up = True
+            else:
+                extra["lives"] += prize
             infecting, hole = False, new_hole()
             shots, velocity = [], 0.0
 
