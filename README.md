@@ -50,7 +50,7 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 **Also**
 - Save from Settings and you return to Settings afterwards
 - Bigger magazines and faster reloads from the trade ship
-- Controller button pictures in the cockpit and on-screen prompts
+- Button pictures, for keyboard or controller, in the cockpit, menus and every on-screen prompt
 - A song picker in Settings
 - Original music made by the game, including dubstep, rock and techno loops, or play your own songs
 - Keyboard, controller and touch controls

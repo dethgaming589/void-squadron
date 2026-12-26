@@ -251,6 +251,13 @@ def draw_badge(art, icon, h):
     """A keycap for the keyboard or a round button for a controller. Returns where it ends."""
     kind, name = icon.split(":", 1)
     tall = h - 8 if h < 36 else h - 14
+    if kind == "pad" and name.startswith("D-pad "):
+        x, y, arm = 7 + tall // 2, h // 2, max(2, tall // 6)
+        arms = {"up": (x - arm, y - tall // 2, arm * 2, tall // 2), "down": (x - arm, y, arm * 2, tall // 2),
+                "left": (x - tall // 2, y - arm, tall // 2, arm * 2), "right": (x, y - arm, tall // 2, arm * 2)}
+        for way, box in arms.items():
+            plain["rect"](art, (255, 230, 80) if way == name[6:] else (150, 140, 180), box)
+        return 7 + tall
     if kind == "pad" and name in FACE_COLORS:
         color, spot = FACE_COLORS[name], (7 + tall // 2, h // 2)
         x, y, r = *spot, tall * 0.24
@@ -783,9 +790,8 @@ def capture(kind):
                     if down and code[0] in "ab":
                         return found[0], code
         screen.fill((12, 14, 32))
-        for row, line in enumerate([f"Press the new {what}", "Esc or click to cancel"]):
-            text = font.render(line, True, (255, 255, 255))
-            screen.blit(text, text.get_rect(center=(WIDTH // 2, 300 + row * 60)))
+        for row, line in enumerate([f"Press the new {what}", f"{tok('ESC')} or click to cancel"]):
+            draw_words(line, (WIDTH // 2, 300 + row * 60))
         show()
         clock.tick(30)
 
@@ -869,16 +875,16 @@ def controls_menu():
             glass_button(rect, "Keyboard" if name == "keys" else "Controller", AQUA if name == tab else PLUM,
                          lit=name == tab, size=28)
         for i, (job, name) in enumerate(rows):
-            glass_button(spots[i], f"{job}: {name}", (MINT, AQUA, PINK, SUN)[i % 4], lit=i == choice, size=22)
+            glass_button(spots[i], job, (MINT, AQUA, PINK, SUN)[i % 4], lit=i == choice, size=22,
+                         icon=("key:" if tab == "keys" else "pad:") + name.replace("Button ", ""))
         if not rows:
             none = font.render("No controller connected", True, (200, 200, 230))
             screen.blit(none, none.get_rect(center=(WIDTH // 2, 300)))
         glass_button(spots[-2], "Reset to defaults", SUN, lit=choice == len(spots) - 2, size=24)
         glass_button(spots[-1], "Back", PINK, lit=choice == len(spots) - 1, size=28)
-        for row, line in enumerate(["Click a line, or highlight it and press Enter",
-                                    "Left / Right: keyboard or controller"]):
-            text = ToonFont(None, 22).render(line, True, (180, 200, 240))
-            screen.blit(text, text.get_rect(center=(WIDTH // 2, 640 + row * 24)))
+        for row, line in enumerate([f"Click a line, or highlight it and press {tok('ENTER')}",
+                                    f"{arrow_tok('Left')}{arrow_tok('Right')} keyboard or controller"]):
+            draw_words(line, (WIDTH // 2, 638 + row * 28), (180, 200, 240), ToonFont(None, 22), size=26)
         show()
         clock.tick(30)
 
@@ -926,7 +932,8 @@ def button_icon(key, hangar=False):
 
 
 def move_hint():
-    return f"Stick: move   Hold {key_name('SPACE')}: fire" if pad_in_use() else f"{key_name('UP')}{key_name('LEFT')}{key_name('DOWN')}{key_name('RIGHT')}: move   Hold {key_name('SPACE')}: fire"
+    keys = "Stick:" if pad_in_use() else "".join(tok(way) for way in ("UP", "LEFT", "DOWN", "RIGHT"))
+    return f"{keys} move   Hold {tok('SPACE')} fire"
 
 
 WASD = {pygame.K_w: pygame.K_UP, pygame.K_a: pygame.K_LEFT, pygame.K_s: pygame.K_DOWN, pygame.K_d: pygame.K_RIGHT}
@@ -1271,7 +1278,7 @@ def settings_page():
                  "0 - Save and sleep",
                  f"V - Screen shake: {'On' if settings['shake'] else 'Off'}",
                  f"P - Upscaler: {upscaler_name()}",
-                 "Q - " + ("Press again to quit (unsaved run is lost)" if leaving else "Back to desktop")]
+                 "Q - " + ("Quit? Unsaved run is lost" if leaving else "Back to desktop")]
         small = ToonFont(None, 28)
         def write(line, y, color=(255, 255, 255), use=font):
             text = use.render(line, True, color)
@@ -1290,11 +1297,12 @@ def settings_page():
             jobs = ["fire / OK", "jump, wormhole", "triple / special", "slow / dash", "shield / heal",
                     "light beam", "missiles", "clone", "skill tree", "settings"]
             for i, (name, job) in enumerate(zip(names, jobs)):
-                label = small.render(f"{name}: {job}", True, (180, 200, 240))
-                screen.blit(label, (40 + (i % 2) * 290, 573 + (i // 2) * 18))
+                draw_words(f"[[pad:{name}]] {job}", color=(180, 200, 240), use=small,
+                           left=(40 + (i % 2) * 290, 578 + (i // 2) * 19), size=24)
         else:
-            write("Volume: press 2 or 3, then Left/Right", 609, use=small)
-        write(f"{button_label('B')} - back to the game" if pad_in_use() else "Esc or OK - back to the game", 678, use=small)
+            draw_words("Volume: press [[key:2]] or [[key:3]] then [[key:Left]][[key:Right]]", (WIDTH // 2, 609), use=small)
+        draw_words(f"[[pad:{button_label('B')}]] back to the game" if pad_in_use()
+                   else "[[key:Esc]] or [[key:OK]] back to the game", (WIDTH // 2, 680), use=small)
         show()
         clock.tick(30)
 
@@ -2552,9 +2560,10 @@ def song_picker():
             glass_button(rect, song_title(choice), MINT if choice == settings["song"] else PINK if here else AQUA,
                          icon=(button_icon("ENTER") if here else "") if pad_in_use() else f"key:{row + 1}",
                          lit=here or choice == settings["song"])
-        write(f"{spot + 1} of {len(choices)}   Up / Down: scroll", 600, (170, 190, 230), small)
+        draw_words(f"{spot + 1} of {len(choices)}    {arrow_tok('Up')}{arrow_tok('Down')} scroll",
+                   (WIDTH // 2, 600), (170, 190, 230), small)
         register((0, 620, WIDTH, 60), pygame.K_ESCAPE)
-        write(f"{button_label('B')} - back" if pad_in_use() else "Esc - back", 650, use=small)
+        draw_words(f"[[pad:{button_label('B')}]] back" if pad_in_use() else "[[key:Esc]] back", (WIDTH // 2, 650), use=small)
         show()
         clock.tick(30)
 
@@ -2662,6 +2671,9 @@ def type_folder():
         parts = [text[i:i + 48] for i in range(0, len(text), 48)] or [""]
         for row, line in enumerate(["Type your music folder:", ""] + parts
                                    + ["", "Enter to save, Esc to cancel", "~ means your home folder"]):
+            if line == "Enter to save, Esc to cancel":
+                draw_words("[[key:Enter]] to save    [[key:Esc]] to cancel", (WIDTH // 2, 200 + row * 32), use=small)
+                continue
             label = small.render(line, True, (255, 255, 255))
             screen.blit(label, label.get_rect(center=(WIDTH // 2, 200 + row * 32)))
         show()
@@ -2751,7 +2763,8 @@ def music_menu():
             status = f"{count} songs found" if count else "No songs yet: add mp3, ogg, wav or flac files"
         write(status, 510, (170, 240, 120), small)
         register((0, 620, WIDTH, 60), pygame.K_ESCAPE)
-        write(f"{button_label('B')} - back" if pad_in_use() else "Esc or OK - back", 650, use=small)
+        draw_words(f"[[pad:{button_label('B')}]] back" if pad_in_use() else "[[key:Esc]] or [[key:OK]] back",
+                   (WIDTH // 2, 650), use=small)
         show()
         clock.tick(30)
 
@@ -3367,9 +3380,9 @@ def draw_tree(score):
             if pads and number - first - 1 == tree_cursor:  # controller cursor
                 pygame.draw.rect(screen, (255, 230, 80), (x - 98, y - 46, 196, 92), 3, border_radius=12)
             number += 1
-    hint = font.render(f"Page {extra['page'] + 1}/{TREE_PAGES}   {key_name('TAB')}: next page   "
-                       f"{button_label('B') if pad_in_use() else key_name('T')}: back", True, (200, 200, 230))
-    screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 50)))
+    back = f"[[pad:{button_label('B')}]]" if pad_in_use() else tok("T")
+    draw_words(f"Page {extra['page'] + 1}/{TREE_PAGES}    {tok('TAB')} next page    {back} back",
+               (WIDTH // 2, HEIGHT - 50), (200, 200, 230))
     register((0, HEIGHT - 72, WIDTH // 2 + 60, 44), pygame.K_TAB)
     register((WIDTH // 2 + 60, HEIGHT - 72, WIDTH // 2 - 60, 44), pygame.K_t)
 
@@ -3721,28 +3734,44 @@ def corner_line(text, y):
 
 
 def button_prompt(key, after, center, color=(255, 255, 255), use=None):
-    """"Press ... to shop", with a picture of the button when a controller is in your hands."""
+    """"Press ... to shop", with a picture of the button."""
+    draw_words(f"Press {tok(key)} {after}", center, color, use)
+
+
+def tok(key, hangar=False):
+    """A button picture to put inside a sentence: draw_words() turns it into the drawing."""
+    name = key_name(key, hangar)
+    return f"[[{'pad' if pad_in_use() else 'key'}:{name.replace('Button ', '') if pad_in_use() else name}]]"
+
+
+def arrow_tok(way):
+    """An arrow for moving through menus: the D-pad on a controller, else the arrow key."""
+    return f"[[pad:D-pad {way.lower()}]]" if pad_in_use() else tok(way.upper())
+
+
+def draw_words(text, center=None, color=(255, 255, 255), use=None, left=None, size=None):
+    """A line of words with button pictures in it. left=(x, middle y) lines it up on the left."""
     use = use or font
-    name = key_name(key).replace("Button ", "")
-    if not (pad_in_use() and name in FACE_COLORS):
-        label = use.render(f"Press {key_name(key)} {after}", True, color)
-        screen.blit(label, label.get_rect(center=center))
-        return
-    badge = pygame.Surface((48, 34), pygame.SRCALPHA)
-    draw_badge(badge, "pad:" + name, 34)
-    badge = badge.subsurface(badge.get_bounding_rect())
-    parts = [use.render("Press", True, color), badge, use.render(after, True, color)]
-    x = center[0] - (sum(part.get_width() for part in parts) + 16) // 2
-    for part in parts:
-        box = screen.blit(part, part.get_rect(midleft=(x, center[1])))
-        if part is badge:
+    size = size or max(28, use.get_height() + 6)
+    parts = []  # (picture, is it a button)
+    for i, chunk in enumerate(text.replace("]]", "[[").split("[[")):
+        if i % 2:
+            badge = pygame.Surface((170, size), pygame.SRCALPHA)
+            draw_badge(badge, chunk, size)
+            parts.append((badge.subsurface(badge.get_bounding_rect()), True))
+        elif chunk.strip():
+            parts.append((use.render(chunk.strip(), True, color), False))
+    gaps = [3 if one[1] and two[1] else 7 for one, two in zip(parts, parts[1:])] + [0]
+    x, y = left if left else (center[0] - (sum(q.get_width() for q, _ in parts) + sum(gaps)) // 2, center[1])
+    for (picture, button), gap in zip(parts, gaps):
+        box = screen.blit(picture, picture.get_rect(midleft=(x, y)))
+        if button:
             screen.text_boxes.append(box)  # keep the button crisp, like the words
-        x = box.right + 8
+        x = box.right + gap
 
 
 def message_line(text, y):
-    label = font.render(text, True, (255, 255, 255))
-    screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
+    draw_words(text, (WIDTH // 2, y))
 
 
 def landing_cutscene(planet, ground):
@@ -5896,7 +5925,8 @@ def run_store():
                          (AQUA, MINT, PINK, SUN, PLUM, AQUA)[row], icon=icon, lit=row == choice, size=30)
         write(note, font, (255, 255, 255), 545)
         write("You get 1 credit for every point", ToonFont(None, 26), (200, 190, 240), 590)
-        write(f"{button_label('B') if pad_in_use() else 'Esc'}: leave the shop", ToonFont(None, 26), (255, 255, 255), 625)
+        draw_words(f"[[{'pad:' + button_label('B') if pad_in_use() else 'key:Esc'}]] leave the shop",
+                   (WIDTH // 2, 625), use=ToonFont(None, 26))
         pygame.display.flip()
         clock.tick(30)
 
@@ -6045,12 +6075,12 @@ def device_prompt(blink):
         words, icon = "to start", button_icon("ENTER", True)
     glass_button((150, panel.y + 34, WIDTH - 300, 60), words, accent, icon=icon, lit=blink, size=36)
     if device == "PC":
-        help_text = "WASD: move    Space: fire    Esc: settings"
+        help_text = "[[key:W]][[key:A]][[key:S]][[key:D]] move    [[key:Space]] fire    [[key:Esc]] settings"
     elif device == "Touch":
-        help_text = "Arrows: move    FIRE: shoot    SET: settings"
+        help_text = "[[key:Arrows]] move    [[key:FIRE]] shoot    [[key:SET]] settings"
     else:
-        help_text = f"Stick: move    {button_label('A')}: fire    {button_label('Start')}: settings"
-    write(help_text, small, (220, 220, 240), center=(WIDTH // 2, panel.y + 114))
+        help_text = f"Stick: move    [[pad:{button_label('A')}]] fire    [[pad:{button_label('Start')}]] settings"
+    draw_words(help_text, (WIDTH // 2, panel.y + 114), (220, 220, 240), small)
 
 
 def big_sprite(art):
@@ -6851,7 +6881,7 @@ while running:
         screen.blit(font.render(f"Score: {score}", True, (255, 255, 255)), (10, 10))
         screen.blit(font.render(f"Level: {level}", True, (255, 255, 255)), (10, 38))
         if points_left(score) > 0:
-            screen.blit(font.render(f"{key_name('T')}: skill tree ({points_left(score)})", True, (255, 230, 80)), (10, 66))
+            draw_words(f"{tok('T')} skill tree ({points_left(score)})", color=(255, 230, 80), left=(10, 80))
         place = ToonFont(None, 24).render(GALAXIES[sector_number(score) % len(GALAXIES)] + " Galaxy", True, (200, 200, 255))
         screen.blit(place, place.get_rect(center=(WIDTH // 2, 20)))
         if level > shown_level:  # just levelled up: show a banner for 2 seconds
@@ -6871,8 +6901,7 @@ while running:
                 lit = (i + pygame.time.get_ticks() // 120) % 4 == 0
                 screen.fill(INK, (spot[0] - 5, spot[1] - 5, 12, 12))
                 screen.fill((235, 255, 240) if lit else (90, 230, 150), (spot[0] - 2, spot[1] - 2, 6, 6))
-            hint = font.render(f"Press {key_name('DOWN')} to land", True, (150, 255, 190))
-            screen.blit(hint, hint.get_rect(center=(bx, by + 48)))
+            draw_words(f"Press {tok('DOWN')} to land", (bx, by + 48), (150, 255, 190))
 
         if SHOW_BUTTONS and not game_over:
             glass_button(SAVE_BUTTON, "Save", MINT, size=24,
