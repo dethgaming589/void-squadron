@@ -4884,8 +4884,8 @@ def run_surface(score, dark=None):
         for shot in bullets:
             pixel_shot(shot["x"], shot["y"], (90, 225, 255), 7)
         draw_booms(weapon.booms)
-        for x, y, left in impacts:
-            draw_impact(x, y, left)
+        for hx, hy, left in impacts:
+            draw_impact(hx, hy, left)
         if weapon.flash == 4:
             muzzle(ship["hand"], x + facing[0] * 34, y + 4 + facing[1] * 34, facing[0], facing[1])
         for shot in bullets:
