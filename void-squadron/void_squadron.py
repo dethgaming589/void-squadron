@@ -3730,7 +3730,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         if feet > HEIGHT + 40:
             hearts, safe = hearts - 1, 75
             x, feet, fall = safe_x, floor, 0.0
-            got_hit()
+            sfx("hurt")
 
         safe = max(0, safe - 1)
         jump_line[0] = feet - 70
@@ -3748,7 +3748,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                 c[4] *= -1
             if safe == 0 and not powers["freeze"] and math.hypot(c[0] - x, (c[1] - 11) - (feet - 18)) < 26:
                 hearts, safe = hearts - 1, 75
-                got_hit()
+                sfx("hurt")
 
         hearts, safe = tick_powers(powers, hearts, safe, (x, feet - 18), crawlers, spot)
         t += 1
@@ -3773,14 +3773,14 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                     orbs.append([start[0], start[1], (x - start[0]) / dist * 4.5, (feet - 18 - start[1]) / dist * 4.5])
                 if safe == 0 and abs(x - boss["x"]) < 52 and abs(feet - boss["feet"]) < 55:
                     hearts, safe = hearts - 1, 75
-                    got_hit()
+                    sfx("hurt")
             for orb in orbs[:]:
                 orb[0] += orb[2]
                 orb[1] += orb[3]
                 if safe == 0 and math.hypot(orb[0] - x, orb[1] - (feet - 18)) < 20:
                     orbs.remove(orb)
                     hearts, safe = hearts - 1, 75
-                    got_hit()
+                    sfx("hurt")
                 elif not (arena < orb[0] < CAVE_LENGTH and 0 < orb[1] < HEIGHT):
                     orbs.remove(orb)
             if boss["health"] <= 0:
@@ -3825,7 +3825,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             if shot["blast"]:
                 smoke_trail(shot["x"] - cam, shot["y"])
         draw_effects()
-        shake_screen()
+        kick[0] = 0  # the view stays steady on foot
         message_line(weapon.status(), HEIGHT - 58)
         if safe % 10 < 5:
             sx = int(x - cam)
@@ -4837,7 +4837,7 @@ def run_surface(score, dark=None):
             c[1] += (y - c[1]) / dist * (1.4 if dark else 0.8)
             if dist < 26 and safe == 0:
                 hearts, safe = hearts - 1, 75
-                got_hit()
+                sfx("hurt")
         hearts, safe = tick_powers(powers, hearts, safe, (x, y), crawlers, spot)
         if not crawlers and not opened_chest and chest.inflate(40, 40).collidepoint(x, y):
             opened_chest, prize = True, 2 if 18 in extra["skills"] else 1
@@ -4876,7 +4876,7 @@ def run_surface(score, dark=None):
             if shot["blast"]:
                 smoke_trail(shot["x"], shot["y"])
         draw_effects()
-        shake_screen()
+        kick[0] = 0  # the view stays steady on foot
         message_line(weapon.status(), HEIGHT - 26)
         if safe % 10 < 5:  # blink after being hurt
             if facing[1] < 0:  # aiming away from you: the gun goes behind the body

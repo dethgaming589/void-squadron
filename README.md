@@ -150,7 +150,7 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 
 - Nine guns for your ship and your character, each with its own shooting style and reload.
 - Each gun has its own sound, muzzle flash, shell casings, smoke and impacts. Heavy guns kick the view.
-- The whole picture shakes when you take a hit. Screen shake can be switched off in Settings.
+- In flight, the whole picture shakes when you take a hit, and Settings can switch that off. The top-down and side-scroll areas never shake.
 
 ## How to remove
 
