@@ -2768,9 +2768,8 @@ def draw_cutscene(t, title):
         offset = math.sin(t / 15 + i) * radius / 12
         pygame.draw.circle(screen, (80 + i * 12, 60, 220), (center[0] + offset, center[1]), radius + 2, 2)
     draw_ship(WIDTH // 2, int(HEIGHT - 80 - (HEIGHT / 2 - 80) * t / 180))
-    for text, y in ((title, 90), (f"{key_name('ENTER')} to skip", HEIGHT - 30)):
-        label = font.render(text, True, (255, 255, 255))
-        screen.blit(label, label.get_rect(center=(WIDTH // 2, y)))
+    message_line(title, 90)
+    button_prompt("ENTER", "to skip", (WIDTH // 2, HEIGHT - 30))
 
 
 # ---- First-person (cockpit) view ----
@@ -3589,7 +3588,7 @@ def landing_cutscene(planet, ground):
         if t > 130:
             draw_explorer(WIDTH // 2 + min(90, t - 130), 535, (1, 0))
         message_line(f"Landing on {planet}..." if t < 105 else f"Welcome to {planet}", 120)
-        message_line(f"{key_name('ENTER')} to skip", HEIGHT - 30)
+        button_prompt("ENTER", "to skip", (WIDTH // 2, HEIGHT - 30))
         pygame.display.flip()
         clock.tick(60)
     return True
@@ -4861,8 +4860,7 @@ def portal_scene(dark):
         name = "THE DARK HOLE" if dark else "THE VOID"
         message_line(("Gravity has you..." if dark else "Space is splitting...") if t < 130 else
                      ("Falling in!" if dark else "The Rift Maw!" if t < 170 else "Swallowed!") if t < 192 else name, 60)
-        hint = ToonFont(None, 24).render(f"Press {key_name('ENTER')} to skip", True, (200, 200, 230))
-        screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 24)))
+        button_prompt("ENTER", "to skip", (WIDTH // 2, HEIGHT - 24), (200, 200, 230), ToonFont(None, 24))
         if t >= 182:  # swallowed: flash, then fade to black with the name
             veil = pygame.Surface((WIDTH, HEIGHT))
             veil.fill((200, 160, 255) if dark else (210, 255, 245))
