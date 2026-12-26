@@ -152,6 +152,19 @@ For Royal Rescue, run `python royal_rescue.py` inside `royal-rescue`.
 - Each gun has its own sound, muzzle flash, shell casings, smoke and impacts. Heavy guns kick the view.
 - In flight, the whole picture shakes when you take a hit, and Settings can switch that off. The top-down and side-scroll areas never shake.
 
+## AMD FSR and NVIDIA Image Scaling (Linux, optional)
+
+[gamescope](https://github.com/ValveSoftware/gamescope) can upscale the game. Install the game first, then gamescope (Arch / CachyOS):
+
+```bash
+sudo pacman -S gamescope
+gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -f -- ~/.local/bin/voidsquadron
+```
+
+- `-w` and `-h` are the size the game draws at. `-W` and `-H` are your screen's size.
+- Use `-F nis` for NVIDIA Image Scaling, or `-F pixel` for sharper pixel art.
+- Intel XeSS and NVIDIA DLSS are not supported.
+
 ## How to remove
 
 ### Linux
