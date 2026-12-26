@@ -179,7 +179,7 @@ gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -f -- ~/.local/bin/voidsquadron
 
 The top ten are saved automatically while you play, in `scores/void_top_scores.json` inside the game's folder. On Linux that is `~/.local/share/VoidSquadron/scores/` after using `install.sh`.
 
-When a run makes the top ten, you put in three initials, arcade style. Up and down change the letter, left and right move, and a keyboard can simply type them. Scores without initials show `player_name` from the settings file (`dethdatgamer`).
+When a run makes the top ten, you put in three initials, arcade style. Up and down change the letter, left and right move, and a keyboard can simply type them. With a controller, a virtual keyboard comes up instead: the D-pad moves, the bottom button types, the right button deletes and Start finishes. Scores without initials show `player_name` from the settings file (`dethdatgamer`).
 
 ## How to remove
 

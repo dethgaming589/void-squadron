@@ -1886,15 +1886,39 @@ def erase_save():
 INITIALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
 
 
+def pad_keys():
+    """The virtual keyboard: (what the key does, where it is). Four rows of nine, then delete and OK."""
+    keys = [(c, pygame.Rect(21 + i % 9 * 62, 330 + i // 9 * 62, 58, 56)) for i, c in enumerate(INITIALS[:36])]
+    return keys + [("DEL", pygame.Rect(145, 582, 140, 56)), ("OK", pygame.Rect(315, 582, 140, 56))]
+
+
+def key_move(at, way):
+    """Where the highlight on the virtual keyboard goes from key number at."""
+    if at >= 36:  # the bottom row
+        if way in ("LEFT", "RIGHT"):
+            return 73 - at  # delete <-> OK
+        col = 2 if at == 36 else 6
+        return 27 + col if way == "UP" else col
+    row, col = divmod(at, 9)
+    if way in ("LEFT", "RIGHT"):
+        return row * 9 + (col + (1 if way == "RIGHT" else -1)) % 9
+    row += 1 if way == "DOWN" else -1
+    if row in (-1, 4):
+        return 36 if col <= 4 else 37
+    return row * 9 + col
+
+
 def enter_initials(score, place):
     """The arcade screen: pick three letters. Returns them, or None if the window was closed."""
     global using_pad
-    letters = list((str(settings["initials"]) + "AAA")[:3].upper())
-    slot, ticks = 0, 0
+    letters = list((str(settings["initials"]) + "   ")[:3].upper())
+    slot, cursor_key, ticks = 0, 0, 0
     boxes = [pygame.Rect(130 + i * 120, 290, 100, 120) for i in range(3)]
     ups = [pygame.Rect(box.x, box.y - 70, box.width, 62) for box in boxes]
     downs = [pygame.Rect(box.x, box.bottom + 8, box.width, 62) for box in boxes]
     done_box = pygame.Rect(200, 525, 200, 56)
+    small_boxes = [pygame.Rect(160 + i * 100, 205, 80, 92) for i in range(3)]  # above the virtual keyboard
+    keys = pad_keys()
     big = ToonFont(None, 90)
     fingers.clear()
 
@@ -1902,6 +1926,26 @@ def enter_initials(score, place):
         at = INITIALS.find(letters[slot])
         letters[slot] = INITIALS[(at + step) % len(INITIALS)]
         sfx("gun")
+
+    def press(what):
+        """A key on the virtual keyboard. True when you are finished."""
+        nonlocal slot, cursor_key
+        sfx("gun")
+        if what == "OK":
+            return True
+        if what == "DEL":
+            if slot:
+                slot -= 1
+                letters[slot] = " "
+            else:
+                letters[:] = "   "
+        else:
+            slot = min(slot, 2)
+            letters[slot] = what
+            slot += 1
+            if slot == 3:
+                cursor_key = 37  # all three are in: rest on OK
+        return False
 
     while True:
         ticks += 1
@@ -1920,18 +1964,17 @@ def enter_initials(score, place):
                         continue
                     using_pad = True
                     action = code if code in ARROWS else pad_binds(pads[found[0]]["raw"]).get(code)
-                    if action in ("UP", "DOWN"):
-                        turn(1 if action == "UP" else -1)
-                    elif action in ("LEFT", "B"):
-                        slot = max(0, slot - 1)
-                    elif action == "RIGHT":
-                        slot = min(2, slot + 1)
+                    if action in ARROWS:
+                        cursor_key = key_move(cursor_key, action)
                     elif action == "A":
-                        done, slot = slot == 2, min(2, slot + 1)
+                        done = press(keys[cursor_key][0]) or done
+                    elif action == "B":
+                        press("DEL")
                     elif action == "Start":
                         done = True
             elif event.type == pygame.KEYDOWN:  # a keyboard can simply type them
                 using_pad = False
+                slot = min(slot, 2)
                 typed = getattr(event, "unicode", "").upper()
                 if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     done = True
@@ -1950,6 +1993,12 @@ def enter_initials(score, place):
                     spot = to_game(event.x * window.get_width(), event.y * window.get_height())
                 else:
                     spot = to_game(*event.pos)
+                if pad_in_use():
+                    for number, (what, rect) in enumerate(keys):
+                        if rect.collidepoint(spot):
+                            cursor_key = number
+                            done = press(what) or done
+                    continue
                 for i in range(3):
                     for rect, step in ((ups[i], 1), (downs[i], -1), (boxes[i], 0)):
                         if rect.collidepoint(spot):
@@ -1963,33 +2012,34 @@ def enter_initials(score, place):
             return "".join(letters).strip() or "???"
 
         screen.fill((14, 6, 30))
-        message_line("NEW HIGH SCORE!", 70)
-        message_line(f"Number {place + 1}  -  {score} points", 120)
-        message_line("Put in your initials", 165)
-        for i, box in enumerate(boxes):
+        message_line("NEW HIGH SCORE!", 60)
+        message_line(f"Number {place + 1}  -  {score} points", 105)
+        message_line("Put in your initials", 150)
+        virtual = pad_in_use()  # a controller brings up the virtual keyboard
+        for i, box in enumerate(small_boxes if virtual else boxes):
             lit = i == slot
             glass_button(box, "", SUN if lit else PLUM, lit=lit)
-            for rect, way in ((ups[i], -1), (downs[i], 1)):
-                tip = (rect.centerx, rect.centery + way * 18)
-                pygame.draw.polygon(screen, SUN if lit else (140, 130, 170),
-                                    [tip, (rect.centerx - 26, rect.centery - way * 14), (rect.centerx + 26, rect.centery - way * 14)])
+            if not virtual:
+                for rect, way in ((ups[i], -1), (downs[i], 1)):
+                    tip = (rect.centerx, rect.centery + way * 18)
+                    pygame.draw.polygon(screen, SUN if lit else (140, 130, 170),
+                                        [tip, (rect.centerx - 26, rect.centery - way * 14), (rect.centerx + 26, rect.centery - way * 14)])
             if not (lit and ticks // 20 % 2):  # the letter you are choosing blinks
                 label = big.render(letters[i], True, (255, 255, 255))
                 screen.blit(label, label.get_rect(center=box.center))
             else:
-                screen.fill(SUN, (box.x + 20, box.bottom - 24, 60, 8))
-        glass_button(done_box, "OK", MINT, lit=True, size=34)
-        if pad_in_use():
-            enter = "[[pad:" + button_label("A").replace("Button ", "") + "]]"
-        else:
-            enter = "[[key:Enter]]"
+                screen.fill(SUN, (box.x + 16, box.bottom - 20, box.width - 32, 8))
         small = ToonFont(None, 26)
-        if pad_in_use():
-            draw_words(f"{arrow_tok('up')} {arrow_tok('down')} letter   {arrow_tok('left')} {arrow_tok('right')} move",
-                       (WIDTH // 2, 625), use=small)
+        if virtual:
+            for number, (what, rect) in enumerate(keys):
+                lit = number == cursor_key
+                glass_button(rect, what, SUN if lit else MINT if what == "OK" else PLUM, lit=lit, size=34)
+            a, b = ("[[pad:" + button_label(name).replace("Button ", "") + "]]" for name in ("A", "B"))
+            draw_words(f"{a} type   {b} delete", (WIDTH // 2, 670), use=small)
         else:
+            glass_button(done_box, "OK", MINT, lit=True, size=34)
             draw_words("Type your letters, or use the arrow keys", (WIDTH // 2, 625), use=small)
-        draw_words(f"{enter} {'next' if pad_in_use() else 'done'}", (WIDTH // 2, 665), use=small)
+            draw_words("[[key:Enter]] done", (WIDTH // 2, 665), use=small)
         pygame.display.flip()
         clock.tick(60)
 
