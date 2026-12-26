@@ -1183,16 +1183,16 @@ def settings_page():
     choice = 0  # highlighted line, for controllers
     leaving = False  # "Back to desktop" asks twice
     while True:
-        for event in menu_events(12):
+        for event in menu_events(13):
             if event.type == pygame.QUIT:
                 return False
             if event.type == MENU_MOVE:
-                choice = (choice + event.step) % 13
+                choice = (choice + event.step) % 14
                 leaving = False
                 continue
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # click or tap a line
                 spot = to_game(*event.pos)
-                row = next((i for i in range(13) if pygame.Rect(48, 57 + i * 36, WIDTH - 96, 36).collidepoint(spot)), None)
+                row = next((i for i in range(14) if pygame.Rect(48, 57 + i * 34, WIDTH - 96, 34).collidepoint(spot)), None)
                 if row is None:
                     continue
                 choice = row
@@ -1201,7 +1201,7 @@ def settings_page():
                 continue
             if event.key == MENU_PICK:
                 event = pygame.event.Event(pygame.KEYDOWN, 
-                                           key=pygame.K_q if choice == 12 else pygame.K_p if choice == 11 else pygame.K_v if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
+                                           key=pygame.K_q if choice == 13 else pygame.K_h if choice == 12 else pygame.K_p if choice == 11 else pygame.K_v if choice == 10 else pygame.K_1 + choice if choice < 9 else pygame.K_0)
             if event.key in (pygame.K_ESCAPE, pygame.K_AC_BACK, pygame.K_RETURN):
                 screen.blit(frozen, (0, 0))
                 fingers.clear()
@@ -1213,7 +1213,10 @@ def settings_page():
                 leaving = True
                 continue
             leaving = False
-            if event.key == pygame.K_v:
+            if event.key == pygame.K_h:
+                if not show_scores():
+                    return False
+            elif event.key == pygame.K_v:
                 settings["shake"] = not settings["shake"]
                 hit_shake[0] = 16 if settings["shake"] else 0  # a taste of it when switched on
             elif event.key == pygame.K_p:
@@ -1279,6 +1282,7 @@ def settings_page():
                  "0 - Save and sleep",
                  f"V - Screen shake: {'On' if settings['shake'] else 'Off'}",
                  f"P - Upscaler: {upscaler_name()}",
+                 "H - High scores",
                  "Q - " + ("Quit? Unsaved run is lost" if leaving else "Back to desktop")]
         small = ToonFont(None, 28)
         def write(line, y, color=(255, 255, 255), use=font):
@@ -1287,12 +1291,12 @@ def settings_page():
         write("SETTINGS", 30)
         for row, line in enumerate(lines):
             number, words = line.split(" - ", 1)
-            glass_button((48, 57 + row * 36, WIDTH - 96, 36), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, AQUA, SUN, PINK)[row],
+            glass_button((48, 57 + row * 34, WIDTH - 96, 34), words, (AQUA, MINT, PINK, SUN, PLUM, AQUA, MINT, PINK, SUN, MINT, AQUA, SUN, MINT, PINK)[row],
                          icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
                          lit=pad_in_use() and row == choice, size=28)
         connected = next(iter(pads.values()))["name"][:30] if pads else "none"
-        write(f"{'Phone' if ON_PHONE else 'Computer'}, screen {'{}x{}'.format(*monitor_size())}", 537, use=small)
-        write(f"Controller: {connected}", 558, use=small)
+        write(f"{'Phone' if ON_PHONE else 'Computer'}, screen {'{}x{}'.format(*monitor_size())}", 544, use=small)
+        write(f"Controller: {connected}", 562, use=small)
         if pads:  # show the layout with this controller's button names
             names = BUTTON_NAMES[kind]
             jobs = ["fire / OK", "jump, wormhole", "triple / special", "slow / dash", "shield / heal",
@@ -2044,6 +2048,40 @@ def enter_initials(score, place):
         clock.tick(60)
 
 
+def show_scores(mine=None, score=None):
+    """The top ten until you press something. Returns False if the window is closed."""
+    global using_pad
+    ladder, ticks = load_scores(), 0
+    fingers.clear()
+    while True:
+        ticks += 1
+        leave = False
+        for event in real_get():
+            if event.type == pygame.QUIT:
+                pygame.event.post(event)  # still close the game, once back in the loop
+                return False
+            found = pad_inputs(event)
+            if ticks < 30:  # you may still be pressing the last thing
+                continue
+            if found is not None:
+                for code, down in found[1]:
+                    if down and code not in ARROWS and pad_binds(pads[found[0]]["raw"]).get(code) in ("A", "B", "Start"):
+                        using_pad = leave = True
+            elif event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE,
+                                                                 pygame.K_ESCAPE, pygame.K_AC_BACK):
+                using_pad, leave = False, True
+            elif (event.type == pygame.MOUSEBUTTONDOWN and not getattr(event, "touch", False) and event.button == 1) \
+                    or event.type == pygame.FINGERDOWN:
+                leave = True
+        if leave:
+            fingers.clear()
+            return True
+        screen.fill((14, 6, 30))
+        draw_ladder(ladder, mine, score, "back" if score is None else "continue")
+        pygame.display.flip()
+        clock.tick(60)
+
+
 def claim_score(score):
     """Game over: put the run on the list and, if it made the top ten, ask for initials."""
     ladder, place = add_score(score, PILOTS[ship["pilot"]][0], extra["run"])
@@ -2098,7 +2136,8 @@ def lost_for_good(where):
     """Dying in a void or dark hole: game over, initials, then the title screen and a fresh start."""
     erase_save()
     arcade_game_over(where, score)
-    claim_score(score)
+    place = claim_score(score)[1]
+    show_scores(place, score)
     fingers.clear()
     raise BackToTitle()
 
@@ -5978,8 +6017,8 @@ def gun_positions():
     return [player_x, WIDTH - player_x] if active["N Clone"] else [player_x]
 
 
-def draw_ladder(ladder, my_place, score):
-    """Game over: the top ten, with this run highlighted."""
+def draw_ladder(ladder, my_place, score, button=""):
+    """The top ten. After a game over this run is highlighted; with a score of None you are just looking."""
     shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     shade.fill((14, 6, 30, 225))
     screen.blit(shade, (0, 0))
@@ -5989,10 +6028,14 @@ def draw_ladder(ladder, my_place, score):
         screen.blit(label, label.get_rect(**where))
 
     small = ToonFont(None, 26)
-    register((0, 0, WIDTH, HEIGHT), pygame.K_r)
-    creator_line(14)
-    write("Game over!", title_font, PINK, center=(WIDTH // 2, 55))
-    write(f"Your score: {score}    Level: {level_of(score)}", font, (255, 255, 255), center=(WIDTH // 2, 92))
+    if not button:
+        register((0, 0, WIDTH, HEIGHT), pygame.K_r)
+    if score is None:
+        write("High scores", title_font, PINK, center=(WIDTH // 2, 65))
+    else:
+        creator_line(14)
+        write("Game over!", title_font, PINK, center=(WIDTH // 2, 55))
+        write(f"Your score: {score}    Level: {level_of(score)}", font, (255, 255, 255), center=(WIDTH // 2, 92))
     write("Top scores", font, MINT, center=(WIDTH // 2, 135))
     for row in range(10):
         y = 175 + row * 36
@@ -6007,6 +6050,9 @@ def draw_ladder(ladder, my_place, score):
             write(str(entry.get("name") or settings["player_name"])[:12], small, color, midright=(WIDTH - 60, y))
         else:
             write("-", small, (140, 130, 170), midright=(208, y))
+    if button:
+        glass_button((165, 560, 270, 52), button, MINT, icon=button_icon("ENTER"), lit=True)
+        return
     glass_button((90, 560, 200, 52), "restart", MINT, icon=button_icon("R"), lit=True)
     glass_button((310, 560, 200, 52), "hangar", PINK, icon=button_icon("H"), lit=True)
 
