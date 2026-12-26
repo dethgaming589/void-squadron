@@ -2905,6 +2905,7 @@ def draw_cockpit():
 
 BLOCK = DOT  # how chunky the pixels are
 late_labels = []  # lettering drawn after the pixels, so it stays easy to read
+late_badges = []  # button pictures, drawn after the pixels too
 
 
 def pixelated(draw):
@@ -2922,10 +2923,15 @@ def pixelated(draw):
 
 def draw_cockpit_frame():
     late_labels.clear()
+    late_badges.clear()
     draw_cockpit_parts()
-    for words, size, color, where in late_labels:
-        label = ToonFont(None, size).render(words, True, color)
-        screen.blit(label, label.get_rect(center=where))
+    for icon, where in late_badges:  # the key or controller button that works each one
+        badge = pygame.Surface((80, 32), pygame.SRCALPHA)
+        draw_badge(badge, icon, 32)
+        badge = badge.subsurface(badge.get_bounding_rect())
+        box = screen.blit(badge, badge.get_rect(center=where))
+        if hasattr(screen, "text_boxes"):
+            screen.text_boxes.append(box)  # keep it crisp, like lettering
 
 
 def draw_cockpit_parts():
@@ -3048,8 +3054,27 @@ def draw_console(art, trim):
     for i, name in enumerate(ABILITIES):
         x = 52 + i * 44 if i < 3 else 460 + (i - 3) * 44
         lit = (255, 225, 80) if active[name] else (96, 102, 130) if cooldown[name] else (90, 240, 170)
-        button(art, x, 640, 14, lit)
-        late_labels.append((key_name(name[0]), 20, (255, 255, 255), (x, 664)))
+        button(art, x, 638, 18, lit)
+        ability_symbol(art, name, small((x, 638)))
+        late_badges.append((button_icon(name[0]), (x, 668)))
+
+
+# a picture for each ability, stamped on its button
+ABILITY_SYMBOLS = {
+    "Z": ["...#...", "#..#..#", "#..#..#", ".#.#.#.", ".#.#.#.", "..###..", "...#..."],  # three shots
+    "X": ["#######", ".#...#.", "..#.#..", "...#...", "..###..", ".#####.", "#######"],  # hourglass
+    "C": ["#######", "#.....#", "#..#..#", "#.###.#", ".#.#.#.", "..#.#..", "...#..."],  # shield
+    "V": ["#..#..#", ".#.#.#.", "..###..", "#######", "..###..", ".#.#.#.", "#..#..#"],  # burst of light
+    "B": ["...#...", "..###..", "..#.#..", "..###..", ".#####.", "##.#.##", "...#..."],  # missile
+    "N": ["####...", "#..#...", "#.#####", "###...#", "..#...#", "..#...#", "..#####"],  # two of you
+}
+
+
+def ability_symbol(art, name, spot):
+    for y, row in enumerate(ABILITY_SYMBOLS[name[0]]):
+        for x, mark in enumerate(row):
+            if mark == "#":
+                art.fill(INK, (spot[0] - 3 + x, spot[1] - 3 + y, 1, 1))
 
 
 GLOVE = [  # a left hand wrapped round the grip
