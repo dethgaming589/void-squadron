@@ -2715,8 +2715,8 @@ def music_menu():
                          lit=pad_in_use() and row == choice)
         folder = settings["music_folder"]
         write("Folder:", 390, (170, 190, 230), small)
-        for row in range(0, len(folder), 52):
-            write_path(folder[row:row + 52], 418 + row // 52 * 30)
+        for row in range(0, len(folder), 34):
+            write_path(folder[row:row + 34], 418 + row // 34 * 30)
         count = len(song_list())
         if not settings["music"]:
             status = "Music is turned off in Settings"
