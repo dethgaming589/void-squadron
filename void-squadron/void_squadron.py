@@ -4456,6 +4456,9 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             return 2 if 18 in extra["skills"] and not dark else 1
         if x > parked_x + 80:
             left_ship = True
+        if hearts <= 0 and dark:  # dying in a dark hole ends the whole run
+            view = int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2)))
+            return -1 if explode(int(x - view), int(feet - 18)) else None
         if hearts <= 0 and extra["lives"]:  # spend an extra life and carry on
             extra["lives"] -= 1
             hearts, safe = powers["max"], 150
@@ -4466,8 +4469,6 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
 
         # the camera follows you, and stays inside the boss room once the door has shut
         cam = int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2)))
-        if hearts <= 0 and dark:  # dying in a dark hole ends the whole run
-            return -1 if explode(int(x - cam), int(feet - 18)) else None
         draw_cave(cam, floor, color, rock, pits, ledges)
         if boss["health"] <= 0:
             draw_chest(chest.move(-cam, 0))
