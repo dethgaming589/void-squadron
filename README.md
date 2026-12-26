@@ -132,6 +132,10 @@ gamescope -w 1280 -h 720 -W 1920 -H 1080 -F fsr -f -- ~/.local/bin/voidsquadron
 - Use `-F nis` for NVIDIA Image Scaling, or `-F pixel` for sharper pixel art.
 - Intel XeSS and NVIDIA DLSS are not supported.
 
+## Top scores
+
+The top ten are saved automatically while you play, in `scores/void_top_scores.json` inside the game's folder. On Linux that is `~/.local/share/VoidSquadron/scores/` after using `install.sh`.
+
 ## How to remove
 
 ### Linux

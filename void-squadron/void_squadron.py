@@ -4,6 +4,7 @@ import math
 import os
 import random
 import sys
+import time
 import weakref
 import io
 import zipfile
@@ -1307,35 +1308,46 @@ def level_of(score):
 
 
 # ---- Top score ladder ----
-SCORES_FILE = os.path.join(GAME_FOLDER, "void_scores.json")
+SCORES_FOLDER = os.path.join(GAME_FOLDER, "scores")  # the top scores have a folder of their own
+SCORES_FILE = os.path.join(SCORES_FOLDER, "void_top_scores.json")
+OLD_SCORES_FILE = os.path.join(GAME_FOLDER, "void_scores.json")  # where earlier versions kept them
 
 
 def load_scores():
     """The ten best runs, highest first."""
     try:
-        with open(SCORES_FILE) as file:
-            saved = [{"score": int(e["score"]), "level": int(e["level"]), "pilot": str(e["pilot"])}
-                     for e in json.load(file)]
-    except (OSError, ValueError, KeyError, TypeError):
+        with open(SCORES_FILE if os.path.exists(SCORES_FILE) else OLD_SCORES_FILE) as file:
+            saved = [{"score": int(e["score"]), "level": int(e["level"]), "pilot": str(e["pilot"]),
+                      "run": e.get("run")} for e in json.load(file)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []  # first run, or an unreadable file
     return sorted(saved, key=lambda e: -e["score"])[:10]
 
 
-def add_score(score, pilot):
-    """Save a finished run. Returns (ladder, your place in it or None)."""
+def add_score(score, pilot, run):
+    """Save a run's score. Returns (ladder, its place in it or None).
+
+    Called every time the score goes up, so each run keeps a single line that grows."""
     ladder = load_scores()
-    entry = {"score": score, "level": level_of(score), "pilot": pilot}
+    mine = next((i for i, other in enumerate(ladder) if other["run"] == run), None)
+    if mine is not None:
+        if ladder[mine]["score"] >= score:
+            return ladder, mine
+        del ladder[mine]
     place = next((i for i, other in enumerate(ladder) if score > other["score"]), len(ladder))
     if score <= 0 or place >= 10:
         return ladder, None
-    ladder.insert(place, entry)
+    ladder.insert(place, {"score": score, "level": level_of(score), "pilot": pilot, "run": run})
     del ladder[10:]
     try:
-        with open(SCORES_FILE, "w") as file:
-            json.dump(ladder, file)
+        os.makedirs(SCORES_FOLDER, exist_ok=True)
+        with open(SCORES_FILE + ".new", "w") as file:
+            json.dump(ladder, file, indent=1)
+        os.replace(SCORES_FILE + ".new", SCORES_FILE)  # closing the game mid-write cannot damage it
     except OSError:
         pass  # could not save: the ladder still shows this once
     return ladder, place
+
 
 # Abilities: how long each lasts and how long to recharge (60 = 1 second)
 ABILITIES = {
@@ -2896,7 +2908,7 @@ TREE = {
 
 def new_extra():
     return {"lives": 0, "next_life": LIFE_EVERY, "credits": 0, "points": 0, "skills": set(), "open": False, "page": 0,
-            "artifacts": 0}
+            "artifacts": 0, "run": time.time_ns()}
 
 
 def points_left(score):
@@ -5965,6 +5977,7 @@ while running:
         play_music("calm" if in_hangar or warp["mode"] or extra["open"] else "boss" if boss else "battle")
         if score > last_score:
             extra["credits"] += score - last_score
+            add_score(score, PILOTS[ship["pilot"]][0], extra["run"])  # auto-save the top scores
             sfx("boom")
         last_score = score
 
@@ -6291,7 +6304,7 @@ while running:
 
         if game_over and blown_up and not (warp["spare"] or extra["lives"]):  # truly over
             if ladder is None:  # write the run down once
-                ladder, my_place = add_score(score, PILOTS[ship["pilot"]][0])
+                ladder, my_place = add_score(score, PILOTS[ship["pilot"]][0], extra["run"])
             draw_ladder(ladder, my_place, score)
         elif not game_over:
             ladder, my_place = None, None
