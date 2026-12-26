@@ -129,6 +129,8 @@ python void_squadron.py
 - **Mouse:** click the left button to shoot at the cursor. Hold the right button to move toward it. A right click also enters portals and lands, and in side-scroll mode a right click above your head jumps. You can click the title screen, hangar, skill tree and shop.
 - **Change controls:** open Settings and press **5**. Pick the Keyboard or Controller tab, choose an action, then press its new key or button. **Reset to defaults** undoes your changes.
 
+<img src="media/controls.png" alt="The controls page, where keys and buttons are changed" width="420">
+
 ## Guns and hits
 
 - Nine guns for your ship and your character, each with its own shooting style and reload.
