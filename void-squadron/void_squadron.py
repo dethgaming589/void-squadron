@@ -1574,11 +1574,14 @@ class Firearm:
 
     def fit(self):
         """Pick up whatever is chosen in the hangar, with a full magazine if it changed."""
-        build = (ship[self.slot], ship["mod"])
+        mags, quick = (extra["mags"], extra["reload"]) if self.slot == "gun" else (0, 0)  # shop upgrades
+        build = (ship[self.slot], ship["mod"], mags, quick)
         if build != self.build:
             self.build = build
             self.gun, self.mod = GUNS[build[0]], GUN_MODS[build[1]]
             self.size = max(1, round(self.gun["mag"] * self.mod[1])) if self.gun["mag"] else 0
+            self.size += math.ceil(self.size * 0.5 * mags)  # half a magazine more for each level
+            self.quick = 1 - 0.2 * quick
             self.ammo, self.wait, self.loading, self.queued, self.heat, self.flash = self.size, 0, 0, 0, 0.0, 0
 
     def refill(self):
@@ -1590,7 +1593,7 @@ class Firearm:
         self.fit()
 
     def reload_time(self):
-        return max(8, int(self.gun["reload"] * self.mod[2]))
+        return max(8, int(self.gun["reload"] * self.mod[2] * self.quick))
 
     def reload(self):
         self.fit()
@@ -2982,7 +2985,7 @@ TREE = {
 
 def new_extra():
     return {"lives": 0, "next_life": LIFE_EVERY, "credits": 0, "points": 0, "skills": set(), "open": False, "page": 0,
-            "artifacts": 0, "run": time.time_ns()}
+            "artifacts": 0, "mags": 0, "reload": 0, "run": time.time_ns()}
 
 
 def points_left(score):
@@ -5294,7 +5297,10 @@ def move_boss(boss, player_x, slow):
 
 
 STORE_X, STORE_Y = WIDTH // 2, 440  # where the trade ship waits inside the wormhole
-STORE = [("Extra life", 30), ("Skill point", 40), ("Recharge abilities", 10), ("Rapid laser 20s", 15)]
+STORE = [("Extra life", 30), ("Skill point", 40), ("Recharge abilities", 10), ("Rapid laser 20s", 15),
+         ("Bigger ammo mags", 35), ("Faster reload", 30)]
+STORE_LEVELS = {4: "mags", 5: "reload"}  # upgrades for the ship's guns that can be bought this many times:
+STORE_MAX = 3
 def draw_trader(t):
     """A travelling shop: a glass dome for the shopkeeper, a striped awning, goods and two thrusters."""
     bob = math.sin(t / 20) * 4
@@ -5347,6 +5353,9 @@ def draw_trader(t):
 def buy_item(number):
     """Spend credits on one thing from the trade ship. Returns what to tell you."""
     name, price = STORE[number]
+    upgrade = STORE_LEVELS.get(number)
+    if upgrade and extra[upgrade] >= STORE_MAX:
+        return f"{name} is fully upgraded"
     if extra["credits"] < price:
         return "Not enough credits"
     extra["credits"] -= price
@@ -5357,8 +5366,11 @@ def buy_item(number):
     elif number == 2:
         for ability in ABILITIES:
             cooldown[ability] = 0
-    else:
+    elif number == 3:
         warp["rapid"] = 1200
+    else:
+        extra[upgrade] += 1
+        arsenal.fit()  # hands you the new magazine, full
     sfx("power")
     return f"Bought: {name}"
 
@@ -5401,12 +5413,14 @@ def run_store():
         write(f"Credits: {extra['credits']}", font, SUN, 145)
         for row, (name, price) in enumerate(STORE):
             icon = (button_icon("ENTER") if row == choice else "") if pad_in_use() else f"key:{row + 1}"
-            register((70, 190 + row * 70, WIDTH - 140, 56), pygame.K_1 + row)
-            glass_button((70, 190 + row * 70, WIDTH - 140, 56), f"{name}  -  {price}",
-                         (AQUA, MINT, PINK, SUN)[row], icon=icon, lit=row == choice, size=30)
-        write(note, font, (255, 255, 255), 500)
-        write("You get 1 credit for every point", ToonFont(None, 26), (200, 190, 240), 560)
-        write(f"{button_label('B') if pad_in_use() else 'Esc'}: leave the shop", ToonFont(None, 26), (255, 255, 255), 600)
+            register((70, 178 + row * 58, WIDTH - 140, 50), pygame.K_1 + row)
+            level = STORE_LEVELS.get(row)
+            tag = price if not level else "MAX" if extra[level] >= STORE_MAX else f"{price}  ({extra[level]}/{STORE_MAX})"
+            glass_button((70, 178 + row * 58, WIDTH - 140, 50), f"{name}  -  {tag}",
+                         (AQUA, MINT, PINK, SUN, PLUM, AQUA)[row], icon=icon, lit=row == choice, size=30)
+        write(note, font, (255, 255, 255), 545)
+        write("You get 1 credit for every point", ToonFont(None, 26), (200, 190, 240), 590)
+        write(f"{button_label('B') if pad_in_use() else 'Esc'}: leave the shop", ToonFont(None, 26), (255, 255, 255), 625)
         pygame.display.flip()
         clock.tick(30)
 

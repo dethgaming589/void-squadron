@@ -120,6 +120,17 @@ python void_squadron.py
 - Each gun has its own sound, muzzle flash, shell casings, smoke and impacts. Heavy guns kick the view.
 - In flight, the whole picture shakes when you take a hit, and Settings can switch that off. The top-down and side-scroll areas never shake.
 
+## Trade ship upgrades
+
+Inside a wormhole, fly under the trade ship and press Up to shop. Two upgrades last for the whole run and can each be bought three times:
+
+| Item | Credits | Effect on your ship's gun |
+|---|---|---|
+| Bigger ammo mags | 35 | Half a magazine more per level, for every gun that uses ammo |
+| Faster reload | 30 | 20% shorter reload per level |
+
+The laser never needs ammo, so neither upgrade changes it.
+
 ## Upscaler
 
 Press **P** in Settings, or click the **Upscaler** line, to choose how the picture grows to fill your screen. It works on every system.
