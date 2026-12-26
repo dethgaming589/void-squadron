@@ -113,7 +113,7 @@ python void_squadron.py
 | T | Skill tree |
 | I | Open or shut the status box |
 | Up / Down | Enter a portal / land |
-| J | Jump (side-scroller) |
+| W or J | Jump (side-scroller) |
 | K | Save |
 | G | Starbreaker |
 | E | Leave a wormhole |

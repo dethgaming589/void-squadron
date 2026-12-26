@@ -1119,7 +1119,7 @@ def translate(events):
                 if key == pygame.K_i:
                     toggle_status()
                 if key != event.key:  # keeps the typed letter, for typing a folder name
-                    event = pygame.event.Event(pygame.KEYDOWN, dict(event.dict, key=key))
+                    event = pygame.event.Event(pygame.KEYDOWN, dict(event.dict, key=key, pressed=event.key))
             out.append(event)
             continue
         if (event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN) and STATUS_RECT.collidepoint(x, y)
@@ -4361,7 +4361,7 @@ def draw_powers(p, x, y):
         glass_button((10, 112 + row * 29, 200, 27), f"{name}: {status}", (110, 100, 140) if p[key] else MINT,
                      icon=button_icon(key), size=21)
     if side_scrolling:
-        jump = "key:JUMP" if touch_mode() and not pad_in_use() else "key:" + key_name("J") if not pad_in_use() else button_icon("UP")
+        jump = "key:JUMP" if touch_mode() and not pad_in_use() else "key:" + key_label(bound_key("Up")) if not pad_in_use() else button_icon("UP")
         glass_button((10, 112 + 3 * 29, 120, 30), "jump", AQUA, icon=jump, size=23)
 
 
@@ -4651,7 +4651,8 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             if event.type == pygame.QUIT:
                 return None
             if event.type == pygame.KEYDOWN:
-                if event.key == JUMP and (grounded or grace):
+                w_key = getattr(event, "pressed", None) == bound_key("Up")  # W, but not the Up arrow or D-pad
+                if (event.key == JUMP or (event.key == pygame.K_UP and w_key)) and (grounded or grace):
                     fall, grace = -12.0, 0
                 if event.key == pygame.K_SPACE:
                     pulled = True
