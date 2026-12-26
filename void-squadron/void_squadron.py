@@ -3669,7 +3669,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
     """Side-scroller: run right, jump and shoot. Returns the prize, or None if closed."""
     rock = tuple(c // 2 for c in color)
     floor = 640
-    pits = [pygame.Rect(left, floor, 130, 60) for left in (620, 1320, 2150)]
+    pits = [pygame.Rect(left, floor, 90, 60) for left in (640, 1340, 2170)]
     ledges = [pygame.Rect(x, y, 170, 16) for x, y in (
         (330, 540), (790, 540), (980, 440), (1180, 350), (1520, 530),
         (1750, 430), (1960, 340), (2340, 540), (2530, 450))]
@@ -3688,6 +3688,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             "health": warden_full, "hurt": 0}
     orbs, fighting, t = [], False, 0  # orbs are the boss's shots: [x, y, x speed, y speed]
     x, feet, fall, facing, grounded = 140, floor, 0.0, 1, True
+    grace = 0  # you can still jump for a moment after running off an edge
     safe_x, safe, left_ship = x, 60, False
     powers = new_powers(hearts)
 
@@ -3702,8 +3703,8 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             if event.type == pygame.QUIT:
                 return None
             if event.type == pygame.KEYDOWN:
-                if event.key == JUMP and grounded:
-                    fall = -12.0
+                if event.key == JUMP and (grounded or grace):
+                    fall, grace = -12.0, 0
                 if event.key == pygame.K_SPACE:
                     pulled = True
                 if event.key == pygame.K_r:
@@ -3739,6 +3740,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
         for top, left, right in surfaces:
             if fall >= 0 and old_feet <= top <= feet and left < x < right:
                 feet, fall, grounded = top, 0.0, True
+        grace = 10 if grounded else max(0, grace - 1)
         if grounded and feet == floor and not any(pit.left - 40 < x < pit.right + 40 for pit in pits):
             safe_x = x  # where you come back after a fall
         if feet > HEIGHT + 40:
