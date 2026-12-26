@@ -360,7 +360,8 @@ MODES = ["Auto", "Touch", "Keyboard"]
 SETTINGS_FILE = os.path.join(GAME_FOLDER, "void_settings.json")
 settings = {"controls": "Auto", "music": True, "sound": True, "pad_type": "Auto", "binds": {},
             "music_source": "Game", "music_folder": "", "display": "Full screen", "resolution": "Auto",
-            "music_volume": 100, "sound_volume": 100, "shake": True, "upscaler": "Sharp", "song": "Auto"}
+            "music_volume": 100, "sound_volume": 100, "shake": True, "upscaler": "Sharp", "song": "Auto",
+            "keep_song": False}
 try:
     with open(SETTINGS_FILE) as file:
         settings.update(json.load(file))
@@ -2555,9 +2556,12 @@ def song_picker():
         clock.tick(30)
 
 
+battle_song = None  # the level tune to hold on to when "keep song" is on
+
+
 def play_music(name):
     """Called often. Picks a new tune when the scene changes, or after a while."""
-    global now_playing, wanted, started, custom_on
+    global now_playing, wanted, started, custom_on, battle_song
     wanted = name
     if not pygame.mixer.get_init():
         return
@@ -2569,18 +2573,20 @@ def play_music(name):
         pygame.mixer.music.stop()
         now_playing = None
     now = pygame.time.get_ticks()
-    picked = chosen_track(level_of(globals().get("score", 0))) if settings["music"] and name in STYLES else None
+    picked = chosen_track(1 if settings["keep_song"] else level_of(globals().get("score", 0))) if settings["music"] and name in STYLES else None
     if picked:
         name = picked  # the song you chose plays in every scene
     elif settings["music"]:
         level = level_of(globals().get("score", 0))
         if name == "battle":
-            name = pick_level_song(level)
+            if not settings["keep_song"] or battle_song not in TRACKS:
+                battle_song = pick_level_song(level)
+            name = battle_song
         elif name == "boss":  # bosses trade between dubstep and rock
             name = genre_track(("Dubstep", "Rock")[level // 3 % 2], level // 3)
         elif name == "survival":
             name = genre_track("Techno", level)
-    if name in TRACKS and (name != now_playing or (now - started > 40000 and len(TRACKS[name]) > 1)):
+    if name in TRACKS and (name != now_playing or (now - started > 40000 and len(TRACKS[name]) > 1 and not settings["keep_song"])):
         turn[name] = turn.get(name, -1) + 1
         pygame.mixer.Channel(0).play(TRACKS[name][turn[name] % len(TRACKS[name])], loops=-1)
         now_playing, started = name, now
@@ -2662,11 +2668,11 @@ def music_menu():
     global song_number
     choice = 0
     while True:
-        for event in menu_events(4):
+        for event in menu_events(5):
             if event.type == pygame.QUIT:
                 return False
             if event.type == MENU_MOVE:
-                choice = (choice + event.step) % 4
+                choice = (choice + event.step) % 5
                 continue
             if event.type != pygame.KEYDOWN:
                 continue
@@ -2684,6 +2690,9 @@ def music_menu():
             elif key == pygame.K_4:
                 if not song_picker():
                     return False
+            elif key == pygame.K_5:
+                settings["keep_song"] = not settings["keep_song"]
+                play_music(wanted)
             elif key == pygame.K_2 and custom_on:
                 next_song()
             elif key == pygame.K_3:
@@ -2709,10 +2718,11 @@ def music_menu():
             screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
         write("MY MUSIC", 80)
         source = "my folder" if settings["music_source"] == "Folder" else "game tunes"
-        for row, line in enumerate([f"1 - Play: {source}", "2 - Next song", "3 - Change folder (keyboard)", "4 - Choose a song"]):
+        for row, line in enumerate([f"1 - Play: {source}", "2 - Next song", "3 - Change folder (keyboard)", "4 - Choose a song",
+                                    f"5 - Keep song: {'on' if settings['keep_song'] else 'off'}"]):
             number, words = line.split(" - ", 1)
-            register((60, 146 + row * 56, WIDTH - 120, 50), pygame.K_1 + row)
-            glass_button((60, 146 + row * 56, WIDTH - 120, 50), words, (MINT, PINK, SUN, AQUA)[row],
+            register((60, 120 + row * 52, WIDTH - 120, 46), pygame.K_1 + row)
+            glass_button((60, 120 + row * 52, WIDTH - 120, 46), words, (MINT, PINK, SUN, AQUA, MINT)[row],
                          icon=(button_icon("ENTER") if row == choice else "") if pad_in_use() else "key:" + number,
                          lit=pad_in_use() and row == choice)
         folder = settings["music_folder"]
