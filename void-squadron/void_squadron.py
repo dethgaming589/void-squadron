@@ -2850,11 +2850,10 @@ def holo_halo(area):
     for spread, alpha in ((1.0, 36), (0.62, 40), (0.3, 48)):  # the beam fanning up from the projector
         plain["polygon"](art, shade(alpha), [(cx - 9, base), (cx + 9, base),
                                              (cx + rx * spread, cy + ry * 0.45), (cx - rx * spread, cy + ry * 0.45)])
-    plain["ellipse"](art, (6, 24, 52, 190), ring)     # dark enough behind the stars to read them
-    plain["ellipse"](art, shade(34), ring)
+    plain["ellipse"](art, (16, 54, 92, 250), ring)  # solid, so nothing outside shows through the map
     for y in range(ring.top + 4 + ticks // 90 % 6, ring.bottom - 3, 6):  # scan lines creeping down
         half = rx * math.sqrt(max(0.0, 1 - ((y - cy) / ry) ** 2))
-        art.fill(shade(34), (int(cx - half), y, int(half * 2), 2))
+        art.fill((26, int(82 * glow), int(122 * glow), 250), (int(cx - half), y, int(half * 2), 2))
     plain["ellipse"](art, shade(70), ring.inflate(10, 10), 6)   # the soft edge of the halo
     plain["ellipse"](art, shade(235), ring, 3)
     for i in range(12):  # bright ticks travelling round the ring
@@ -2870,7 +2869,15 @@ def holo_halo(area):
 
 
 def draw_space(score):
-    """Each level shows a new constellation and planet."""
+    """Each level shows a new planet out of the window."""
+    number = score // POINTS_PER_LEVEL
+    planet, color, size = PLANETS[number % len(PLANETS)]
+    draw_planet(planet, 440, 190, size, color)
+    sky_label(planet, 440, 190 + size + 14)
+
+
+def draw_hologram(score):
+    """Each level shows a new constellation on the dashboard's holographic star map."""
     number = score // POINTS_PER_LEVEL
 
     name, stars_in_it, lines = CONSTELLATIONS[number % len(CONSTELLATIONS)]
@@ -2893,10 +2900,6 @@ def draw_space(score):
             sky_label(star, x, y + 10)
     title = small_font.render(name.upper(), True, (190, 250, 255))
     screen.blit(title, title.get_rect(midleft=(34, 348)))
-
-    planet, color, size = PLANETS[number % len(PLANETS)]
-    draw_planet(planet, 440, 190, size, color)
-    sky_label(planet, 440, 190 + size + 14)
 
 
 def draw_sky(score):
@@ -3004,22 +3007,31 @@ def draw_cockpit():
                 pixel_beam(points, BEAM_COLORS[ship["beam"]][1])
             if len(path) > 1:
                 pixel_burst(path[0][0], path[0][1], 8 + time_left * 1.5, (255, 90, 120))
+    if beacon and not game_over:
+        bx, by = project(beacon[0], beacon[1], player_x)[:2]
+        for i in range(16):  # a ring of blinking landing lights
+            angle = i * math.tau / 16
+            spot = (bx + math.cos(angle) * 30, by + math.sin(angle) * 30)
+            lit = (i + pygame.time.get_ticks() // 120) % 4 == 0
+            screen.fill(INK, (spot[0] - 5, spot[1] - 5, 12, 12))
+            screen.fill((235, 255, 240) if lit else (90, 230, 150), (spot[0] - 2, spot[1] - 2, 6, 6))
+        draw_words(f"Press {tok('DOWN')} to land", (WIDTH // 2, 256), (150, 255, 190))
     if warp["portal"] and not game_over:
         sx, sy, k = project(warp["portal"][0], warp["portal"][1], player_x)
         draw_portal(sx, sy, max(8, 90 * k), pygame.time.get_ticks() // 16)
-        button_prompt("UP", "to enter", (sx, min(480, sy + 90 * k + 20)), (210, 180, 255))
+        button_prompt("UP", "to enter", (max(110, min(WIDTH - 110, sx)), 282), (210, 180, 255))
     if rift["spot"] and not game_over:
         sx, sy, k = project(rift["spot"][0], rift["spot"][1], player_x)
         draw_void_rift(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
-        button_prompt("UP", "to enter the void", (WIDTH // 2, min(480, sy + 90 * k + 20)), (130, 255, 225), ToonFont(None, 22))
+        button_prompt("UP", "to enter the void", (WIDTH // 2, 278), (130, 255, 225), ToonFont(None, 22))
         risk = ToonFont(None, 24).render("Bonus battle - 3 hits ends your run", True, (255, 130, 150))
-        screen.blit(risk, risk.get_rect(center=(WIDTH // 2, min(510, sy + 90 * k + 50))))
+        screen.blit(risk, risk.get_rect(center=(WIDTH // 2, 300)))
     if hole["spot"] and not game_over:
         sx, sy, k = project(hole["spot"][0], hole["spot"][1], player_x)
         draw_dark_hole(sx, sy, max(8, 75 * k), pygame.time.get_ticks() // 16)
-        button_prompt("UP", "to enter the dark hole", (WIDTH // 2, min(480, sy + 90 * k + 20)), (200, 160, 255), ToonFont(None, 22))
+        button_prompt("UP", "to enter the dark hole", (WIDTH // 2, 278), (200, 160, 255), ToonFont(None, 22))
         risk = ToonFont(None, 24).render("Harder planet round - bonus loot", True, (255, 210, 120))
-        screen.blit(risk, risk.get_rect(center=(WIDTH // 2, min(510, sy + 90 * k + 50))))
+        screen.blit(risk, risk.get_rect(center=(WIDTH // 2, 300)))
     if boss:
         sx, sy, k = project(boss["x"], boss["y"], player_x)
         art = boss["art"]
@@ -3087,6 +3099,7 @@ def draw_cockpit():
         message_line(arsenal.status(), HEIGHT - 196)
     if active["C Shield"]:
         draw_cockpit_aura()  # before the frame, so the glass and dashboard sit in front of it
+    draw_hologram(score)  # inside the cockpit, so nothing outside can pass in front of it
     draw_cockpit_frame()
 
 
@@ -5305,7 +5318,7 @@ def draw_void_rift(x, y, size, tick):
 
 
 def new_rift():
-    return {"spot": None, "wait": random.randint(1500, 2700)}
+    return {"spot": None, "wait": random.randint(800, 1300)}
 
 
 INFECTED_ODDS = 0.176  # the others are 1: this makes it turn up 70% less often than an equal share
@@ -5989,7 +6002,7 @@ def run_store():
 
 
 def new_hole():
-    return {"spot": None, "wait": random.randint(900, 1800)}
+    return {"spot": None, "wait": random.randint(450, 800)}
 
 
 def reset():
@@ -6823,9 +6836,9 @@ while running:
                 hole["spot"][1] += 0.6
                 if hole["spot"][1] > HEIGHT:
                     hole = new_hole()
-            elif boss is None and not warp["portal"] and not beacon and not rift["spot"]:
-                hole["wait"] -= 1
-                if hole["wait"] <= 0:
+            elif boss is None:
+                hole["wait"] = max(0, hole["wait"] - 1)  # counts down even while something else is in view
+                if not hole["wait"] and not warp["portal"] and not beacon and not rift["spot"]:
                     hole["spot"] = [random.randint(90, WIDTH - 90), -50]
 
         # --- So does a rift into the void ---
@@ -6834,9 +6847,9 @@ while running:
                 rift["spot"][1] += 0.6
                 if rift["spot"][1] > HEIGHT:
                     rift = new_rift()
-            elif boss is None and not warp["portal"] and not beacon and not hole["spot"]:
-                rift["wait"] -= 1
-                if rift["wait"] <= 0:
+            elif boss is None:
+                rift["wait"] = max(0, rift["wait"] - 1)  # counts down even while something else is in view
+                if not rift["wait"] and not warp["portal"] and not beacon and not hole["spot"]:
                     rift["spot"] = [random.randint(90, WIDTH - 90), -50]
 
         # --- A wormhole opens now and then ---
@@ -6879,7 +6892,7 @@ while running:
             # --- Boss arrives ---
             if boss is None and score >= (next_boss - 1) * POINTS_PER_LEVEL + BOSS_AT:
                 boss = make_boss(level)
-                hole, rift = new_hole(), new_rift()  # the boss scares dark holes and voids away
+                hole["spot"] = rift["spot"] = None  # the boss scares dark holes and voids away until it is gone
                 infecting = voiding = False
                 save_run(score, next_boss)
 
@@ -6950,16 +6963,6 @@ while running:
             if str(now_playing).startswith("level ") and settings["music"] and not custom_on:
                 song = ToonFont(None, 26).render(f"Song: {LEVEL_SONGS[int(now_playing[6:])]}", True, (190, 230, 255))
                 screen.blit(song, song.get_rect(center=(WIDTH // 2, HEIGHT // 3 + 34)))
-        if beacon and not game_over:
-            bx, by = project(beacon[0], beacon[1], player_x)[:2]
-            for i in range(16):  # a ring of blinking landing lights
-                angle = i * math.tau / 16
-                spot = (bx + math.cos(angle) * 30, by + math.sin(angle) * 30)
-                lit = (i + pygame.time.get_ticks() // 120) % 4 == 0
-                screen.fill(INK, (spot[0] - 5, spot[1] - 5, 12, 12))
-                screen.fill((235, 255, 240) if lit else (90, 230, 150), (spot[0] - 2, spot[1] - 2, 6, 6))
-            draw_words(f"Press {tok('DOWN')} to land", (bx, by + 48), (150, 255, 190))
-
         if SHOW_BUTTONS and not game_over:
             glass_button(SAVE_BUTTON, "Save", MINT, size=24,
                          icon=button_icon("ESC") if pad_in_use() else "key:" + key_name("K"))
