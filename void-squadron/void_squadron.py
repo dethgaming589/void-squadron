@@ -1868,6 +1868,15 @@ def draw_proton(x, y, frame):
         plain["circle"](screen, (170, 255, 255), (int(x + math.cos(angle) * wide), int(y + math.sin(angle) * tall)), 4)
 
 
+def erase_save():
+    """Dying in a void or dark hole takes the saved run too: you start over."""
+    try:
+        os.remove(SAVE_FILE)
+    except OSError:
+        pass  # there was no save
+    save_cache[:] = [True, None]
+
+
 def load_save():
     """The saved run, or None if there is none or the file is damaged."""
     if not save_cache[0]:
@@ -6782,6 +6791,7 @@ while running:
             if prize < 0:  # died in the dark hole: game over, spare lives and all
                 extra["lives"], warp["spare"] = 0, 0
                 game_over = blown_up = True
+                erase_save()
             else:
                 extra["lives"] += prize
             infecting, hole = False, new_hole()
@@ -6794,6 +6804,7 @@ while running:
             if prize < 0:  # lost in the void: game over, spare lives and all
                 extra["lives"], warp["spare"] = 0, 0
                 game_over = blown_up = True
+                erase_save()
             else:
                 extra["lives"] += prize
             voiding, rift = False, new_rift()
