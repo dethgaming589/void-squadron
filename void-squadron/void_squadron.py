@@ -2833,28 +2833,65 @@ def shadow_box(area):
     screen.blit(panel_art, (left, top))
 
 
+def holo_halo(area):
+    """The star map's hologram: a beam from a little projector, a glowing disc and a turning halo."""
+    ticks = pygame.time.get_ticks()
+    glow = 0.9 + 0.1 * math.sin(ticks / 90) * math.sin(ticks / 370)  # a faint flicker
+    art = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    cyan = (90, 235, 255)
+
+    def shade(alpha):
+        return (*cyan, int(alpha * glow))
+
+    ring = area.inflate(34, 40)
+    ring.left = max(ring.left, 6)
+    cx, cy, rx, ry = ring.centerx, ring.centery, ring.width / 2, ring.height / 2
+    base = max(ring.bottom + 30, 542)  # the projector sits on the lip of the dashboard
+    for spread, alpha in ((1.0, 36), (0.62, 40), (0.3, 48)):  # the beam fanning up from the projector
+        plain["polygon"](art, shade(alpha), [(cx - 9, base), (cx + 9, base),
+                                             (cx + rx * spread, cy + ry * 0.45), (cx - rx * spread, cy + ry * 0.45)])
+    plain["ellipse"](art, (6, 24, 52, 190), ring)     # dark enough behind the stars to read them
+    plain["ellipse"](art, shade(34), ring)
+    for y in range(ring.top + 4 + ticks // 90 % 6, ring.bottom - 3, 6):  # scan lines creeping down
+        half = rx * math.sqrt(max(0.0, 1 - ((y - cy) / ry) ** 2))
+        art.fill(shade(34), (int(cx - half), y, int(half * 2), 2))
+    plain["ellipse"](art, shade(70), ring.inflate(10, 10), 6)   # the soft edge of the halo
+    plain["ellipse"](art, shade(235), ring, 3)
+    for i in range(12):  # bright ticks travelling round the ring
+        angle = i * math.tau / 12 + ticks / 1400
+        long = 9 if i % 3 == 0 else 4
+        a = (cx + math.cos(angle) * (rx + 3), cy + math.sin(angle) * (ry + 3))
+        b = (cx + math.cos(angle) * (rx + 3 + long), cy + math.sin(angle) * (ry + 3 + long))
+        pygame.draw.line(art, shade(220), a, b, 3)
+    plain["ellipse"](art, (30, 40, 70, 255), (cx - 24, base - 6, 48, 15))  # the projector
+    plain["ellipse"](art, shade(255), (cx - 24, base - 6, 48, 15), 2)
+    plain["ellipse"](art, (225, 255, 255, 255), (cx - 9, base - 3, 18, 7))
+    screen.blit(art, (0, 0))
+
+
 def draw_space(score):
     """Each level shows a new constellation and planet."""
     number = score // POINTS_PER_LEVEL
 
     name, stars_in_it, lines = CONSTELLATIONS[number % len(CONSTELLATIONS)]
     spots = [(82 + sx * 78, 370 + sy * 73) for _, sx, sy in stars_in_it]  # small, in the bottom left corner of the glass
-    area = small_font.render(name.upper(), True, (230, 220, 150)).get_rect(midleft=(34, 348))
+    area = small_font.render(name.upper(), True, (190, 250, 255)).get_rect(midleft=(34, 348))
     for (star, _, _), (x, y) in zip(stars_in_it, spots):
         area.union_ip((x - 8, y - 8, 16, 16))
         if star in BRIGHT_STARS:
             area.union_ip(small_font.render(star, True, (170, 185, 215)).get_rect(center=(x, y + 10)))
-    shadow_box(area.inflate(18, 14))
+    holo_halo(area)
     for i, j in lines:
         (ax, ay), (bx, by) = spots[i], spots[j]
         steps = max(1, int(math.hypot(bx - ax, by - ay) // 7))
         for n in range(1, steps):  # a dotted line of pixels
-            screen.fill((96, 128, 188), ((ax + (bx - ax) * n / steps) // 3 * 3, (ay + (by - ay) * n / steps) // 3 * 3, 3, 3))
+            screen.fill((80, 210, 240), ((ax + (bx - ax) * n / steps) // 3 * 3, (ay + (by - ay) * n / steps) // 3 * 3, 3, 3))
     for (star, _, _), (x, y) in zip(stars_in_it, spots):
-        draw_star(x, y, 2, (255, 250, 220))
+        screen.fill((80, 210, 240), (x // 3 * 3 - 3, y // 3 * 3 - 3, 9, 9))  # glow round each star
+        screen.fill((240, 255, 255), (x // 3 * 3, y // 3 * 3, 3, 3))
         if star in BRIGHT_STARS:  # naming every star would be unreadable at this size
             sky_label(star, x, y + 10)
-    title = small_font.render(name.upper(), True, (230, 220, 150))
+    title = small_font.render(name.upper(), True, (190, 250, 255))
     screen.blit(title, title.get_rect(midleft=(34, 348)))
 
     planet, color, size = PLANETS[number % len(PLANETS)]
