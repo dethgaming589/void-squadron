@@ -647,6 +647,10 @@ BUTTON_NAMES = {
 STANDARD = dict(zip(["b0", "b1", "b2", "b3", "b9", "b10", "a4", "a5", "b4", "b6"], ACTIONS))
 RAW = dict(zip([f"b{i}" for i in range(10)], ACTIONS))  # for pads SDL does not recognise
 ARROWS = {"UP": [pygame.K_UP], "DOWN": [pygame.K_DOWN], "LEFT": [pygame.K_LEFT], "RIGHT": [pygame.K_RIGHT]}
+# the D-pad has its own codes (the stick uses the plain ones), so it can be given other jobs
+DPAD = {"DUP": "UP", "DDOWN": "DOWN", "DLEFT": "LEFT", "DRIGHT": "RIGHT"}
+STANDARD.update(DPAD)
+RAW.update(DPAD)
 JUMP = pygame.K_j  # side-scroll jump: J, the JUMP button, or Cross / A on a controller
 PLAY_MAP = dict(ARROWS, A=[pygame.K_SPACE, pygame.K_RETURN], B=[pygame.K_UP, pygame.K_r], X=[pygame.K_z],
                 Y=[pygame.K_x, pygame.K_h], LB=[pygame.K_c], RB=[pygame.K_v], LT=[pygame.K_b], RT=[pygame.K_n],
@@ -683,7 +687,28 @@ def pad_type():
 
 def pad_binds(raw):
     kind = "raw" if raw else "standard"
-    return settings["binds"].get(kind) or (RAW if raw else STANDARD)
+    usual = RAW if raw else STANDARD
+    custom = settings["binds"].get(kind)
+    return dict(DPAD, **custom) if custom else usual  # layouts saved before the D-pad was mappable keep working
+
+
+def menu_action(iid, code):
+    """What a controller input does in a menu. The stick and D-pad always steer, so you cannot get stuck."""
+    if code in ARROWS or code in DPAD:
+        return DPAD.get(code, code)
+    action = pad_binds(pads[iid]["raw"]).get(code)
+    if action is None or action in ARROWS:  # a button turned into a direction still works as itself here
+        action = (RAW if pads[iid]["raw"] else STANDARD).get(code)
+    return action
+
+
+def code_name(code, usual):
+    """What a physical input is called on your controller."""
+    if code in DPAD:
+        return "D-pad " + DPAD[code].lower()
+    if code in usual:
+        return BUTTON_NAMES[pad_type()][ACTIONS.index(usual[code])]
+    return code or "none"
 
 
 class BackToTitle(Exception):
@@ -720,7 +745,7 @@ def read_pad(event):
         return event.instance_id, []  # a recognised pad also sends raw events: ignore those
     if event.type == pygame.JOYHATMOTION:
         x, y = event.value
-        return event.instance_id, [("LEFT", x < 0), ("RIGHT", x > 0), ("UP", y > 0), ("DOWN", y < 0)]
+        return event.instance_id, [("DLEFT", x < 0), ("DRIGHT", x > 0), ("DUP", y > 0), ("DDOWN", y < 0)]
     if event.type in (pygame.CONTROLLERAXISMOTION, pygame.JOYAXISMOTION):
         value = event.value if raw else event.value / 32767
         if event.axis == 0:
@@ -729,7 +754,7 @@ def read_pad(event):
             return event.instance_id, [("UP", value < -0.5), ("DOWN", value > 0.5)]
         return event.instance_id, [(f"a{event.axis}", value > 0.5)]
     down = event.type in (pygame.CONTROLLERBUTTONDOWN, pygame.JOYBUTTONDOWN)
-    dpad = {11: "UP", 12: "DOWN", 13: "LEFT", 14: "RIGHT"}
+    dpad = {11: "DUP", 12: "DDOWN", 13: "DLEFT", 14: "DRIGHT"}
     if not raw and event.button in dpad:
         return event.instance_id, [(dpad[event.button], down)]
     return event.instance_id, [(f"b{event.button}", down)]
@@ -753,6 +778,8 @@ def pad_press(iid, code, down):
     if code == "b8" and not pads[iid]["raw"] and not globals().get("in_hangar"):
         fingers[source + (pygame.K_g,)] = pygame.K_g  # right stick click: Starbreaker
         return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_g)]
+    if globals().get("in_hangar") or globals().get("extra", {}).get("open"):
+        action = menu_action(iid, code)  # choosing screens always follow the D-pad
     if globals().get("in_hangar"):
         keys = HANGAR_MAP.get(action, [])
     elif globals().get("extra", {}).get("open"):  # skill tree: move a cursor, then buy
@@ -788,7 +815,7 @@ def capture(kind):
             found = pad_inputs(event)
             if found and kind == "pad":
                 for code, down in found[1]:
-                    if down and code[0] in "ab":
+                    if down and (code in DPAD or code[0] in "ab"):
                         return found[0], code
         screen.fill((12, 14, 32))
         for row, line in enumerate([f"Press the new {what}", f"{tok('ESC')} or click to cancel"]):
@@ -808,9 +835,9 @@ def controls_menu():
             rows = []
             if pad:
                 usual = RAW if pad["raw"] else STANDARD
-                for job, action in zip(PAD_JOBS, ACTIONS):
+                for job, action in zip(PAD_JOBS + MOVE_JOBS, ACTIONS + list(ARROWS)):
                     code = next((c for c, a in pad_binds(pad["raw"]).items() if a == action), None)
-                    name = BUTTON_NAMES[pad_type()][ACTIONS.index(usual[code])] if code in usual else code or "none"
+                    name = code_name(code, usual)
                     rows.append((job, name))
         spots = [pygame.Rect(34 + (i // 10) * 272, 128 + (i % 10) * 42, 260, 38) for i in range(len(rows))]
         spots += [pygame.Rect(70, 566, 220, 46), pygame.Rect(310, 566, 220, 46)]  # reset, back
@@ -857,7 +884,7 @@ def controls_menu():
                 save_settings()
             elif answer is not None:
                 iid, code = answer
-                raw, action = pads[iid]["raw"], ACTIONS[picked]
+                raw, action = pads[iid]["raw"], (ACTIONS + list(ARROWS))[picked]
                 binds = dict(pad_binds(raw))
                 old = next((c for c, a in binds.items() if a == action), None)
                 other = binds.get(code)
@@ -898,12 +925,11 @@ using_pad = False  # True while a controller is what you last used
 
 def button_label(action):
     """What the button for this action is called on your controller."""
-    if action in ARROWS:  # the D-pad is not a button in the list
-        return "D-pad " + action.lower()
     pad = next(iter(pads.values()))
-    table = RAW if pad["raw"] else STANDARD
     code = next((c for c, a in pad_binds(pad["raw"]).items() if a == action), None)
-    return BUTTON_NAMES[pad_type()][ACTIONS.index(table.get(code, action))]
+    if code is None and action in ARROWS:
+        return "D-pad " + action.lower()
+    return code_name(code or action, RAW if pad["raw"] else STANDARD)
 
 
 def pad_in_use():
@@ -917,7 +943,7 @@ def key_name(key, hangar=False):
             return key_label(bound_key(KEY_LABELS[key]))
         return {"ENTER": "Enter", "ESC": "Esc"}.get(key, key)
     if key == "DOWN":
-        return "D-pad down"
+        return button_label("DOWN")
     action = (HANGAR_FOR if hangar else PAD_FOR).get(key)
     if side_scrolling:
         action = {"UP": "A", "SPACE": "B"}.get(key, action)
@@ -928,7 +954,7 @@ def button_icon(key, hangar=False):
     """The picture for a control, matching the keyboard or controller you last used."""
     name = key_name(key, hangar)
     if pad_in_use():
-        return "pad:" + ("D-pad" if name.startswith("D-pad") else name.replace("Button ", ""))
+        return "pad:" + name.replace("Button ", "")
     return "key:" + name
 
 
@@ -955,10 +981,10 @@ KEY_ACTIONS = [
 KEY_LABELS = {"UP": "Up", "DOWN": "Down", "LEFT": "Left", "RIGHT": "Right", "SPACE": "Fire", "R": "Reload",
               "J": "Jump", "Z": "Triple", "X": "Slow", "C": "Shield", "V": "Light", "B": "Missiles", "N": "Clone",
               "H": "Heal", "T": "Skill tree", "I": "Status box", "K": "Save", "G": "Starbreaker", "E": "Warp out"}
-RESERVED_KEYS = [pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_TAB, pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT,
-                 pygame.K_RIGHT, pygame.K_AC_BACK] + [pygame.K_0 + n for n in range(10)]
+RESERVED_KEYS = [pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_TAB, pygame.K_AC_BACK] + [pygame.K_0 + n for n in range(10)]
 PAD_JOBS = ["Fire / OK", "Jump", "Triple", "Slow / dash", "Shield", "Light", "Missiles", "Clone", "Skill tree",
             "Settings"]
+MOVE_JOBS = ["Move up", "Move down", "Move left", "Move right"]
 menu_open = 0  # menus always use the usual keys, so you can never lock yourself out
 
 
@@ -1182,7 +1208,7 @@ def menu_events(rows):
         for code, down in found[1]:
             if not down:
                 continue
-            action = code if code in ARROWS else pad_binds(pads[found[0]]["raw"]).get(code)
+            action = menu_action(found[0], code)
             if action in ("LEFT", "RIGHT"):
                 events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT if action == "LEFT" else pygame.K_RIGHT))
             elif action in ("UP", "DOWN"):
@@ -1358,7 +1384,8 @@ class HeldKeys:
             return True
         for action, code, _ in KEY_ACTIONS:
             if code == key:
-                return self.keys[bound_key(action)] or (key in ARROW_LETTER and self.keys[key])
+                spare = key in ARROW_LETTER and key not in {bound_key(name) for name, _, _ in KEY_ACTIONS}
+                return self.keys[bound_key(action)] or (spare and self.keys[key])  # an unused arrow still steers
         return self.keys[key]
 
 
@@ -1993,7 +2020,7 @@ def enter_initials(score, place):
                     if not down:
                         continue
                     using_pad = True
-                    action = code if code in ARROWS else pad_binds(pads[found[0]]["raw"]).get(code)
+                    action = menu_action(found[0], code)
                     if action in ARROWS:
                         cursor_key = key_move(cursor_key, action)
                     elif action == "A":
@@ -2091,7 +2118,7 @@ def show_scores(mine=None, score=None):
                 continue
             if found is not None:
                 for code, down in found[1]:
-                    if down and code not in ARROWS and pad_binds(pads[found[0]]["raw"]).get(code) in ("A", "B", "Start"):
+                    if down and menu_action(found[0], code) in ("A", "B", "Start"):
                         using_pad = leave = True
             elif event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE,
                                                                  pygame.K_ESCAPE, pygame.K_AC_BACK):

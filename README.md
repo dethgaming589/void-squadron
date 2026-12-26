@@ -125,6 +125,7 @@ python void_squadron.py
 
 ## Mouse and custom controls
 
+- **Arrow keys and D-pad:** you can give them any job in **Settings**, **Change keys and buttons**. Until you do, they move. The stick always moves, and menus always follow the arrows and D-pad.
 - **Mouse:** click the left button to shoot at the cursor. Hold the right button to move toward it. A right click also enters portals and lands, and in side-scroll mode a right click above your head jumps. You can click the title screen, hangar, skill tree and shop.
 - **Change controls:** open Settings and press **5**. Pick the Keyboard or Controller tab, choose an action, then press its new key or button. **Reset to defaults** undoes your changes.
 
