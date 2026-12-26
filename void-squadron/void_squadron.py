@@ -3592,8 +3592,8 @@ def draw_explorer(x, y, facing, surface=None):
     key = (pilot, step, facing[0] < 0)
     if key not in hero_cache:
         main = PILOTS[pilot][4]
-        colors = {"m": main, "d": shade_of(main, 0.62), "l": shade_of(main, 1.5), "s": (250, 196, 150),
-                  "v": (90, 225, 255), "w": (255, 255, 255), "k": (52, 36, 70), "g": (170, 176, 196),
+        colors = {"m": main, "d": shade_of(main, 0.62), "l": shade_of(main, 1.5), "s": HERO_SKIN[pilot],
+                  "y": (255, 210, 70), "h": (110, 62, 44), "v": (90, 225, 255), "w": (255, 255, 255), "k": (52, 36, 70), "g": (170, 176, 196),
                   "r": (235, 64, 80), "b": (96, 58, 54)}
         rows = [row[:14] for row in PIXEL_HEROES[pilot]]
         rows = [row for row in rows if row.strip(".")] + LEGS[step]
@@ -3741,6 +3741,79 @@ WARDEN_DAMAGE = 2  # what one of your shots takes off it
 SPECIALS = ["Star burst", "Stone guard", "Time freeze", "Chain zap"]  # same order as PILOTS
 
 
+# ---- Fifteen more characters: (name, hearts, speed, fire gap, color), special, skin, picture ----
+MORE_PILOTS = [
+    (("Vex the Thief", 3, 6, 12, (120, 90, 170)), 2, (236, 180, 136), [
+        ".....mmmm.....", "....mllmmm....", "...mmmmmmmm...", "...mssssssm...", "...dkkkkkkd...",
+        "...dkwkkwkd...", "....sssss.....", ".....rrr......", "...mmrrrmm....", "..smmmrmmms...",
+        "..smmmmmmms...", "....kkyykk....", "....dmmmmd....", ".............."]),
+    (("Orla the Medic", 5, 4, 18, (232, 236, 250)), 1, (250, 214, 184), [
+        "....wwwwww....", "...wwwrrwww...", "...wwrrrrww...", "...hhwrrwhh...", "...hssssssh...",
+        "...hsksskhh...", "....sssss.....", "......s.......", "...mmmrmmm....", "..smmrrrmms...",
+        "..smmmrmmms...", "....kkkkkk....", "....mmmmmm....", "...dmmmmmmd..."]),
+    (("Dax the Gunner", 4, 3, 10, (110, 130, 70)), 0, (186, 128, 92), [
+        "....dddddd....", "...dmmmmmmd...", "..dmmllmmmmd..", "..dkkkkkkkkd..", "...ssssssss...",
+        "...ssksskss...", "...skkkkkks...", "....kkkkk.....", ".ggmmmmmmmgg..", ".gsmyyyyymsg..",
+        "..smmmmmmms...", "....kggggk....", "....mmmmmm....", ".............."]),
+    (("Mira the Pilot", 3, 5, 12, (255, 130, 60)), 3, (206, 148, 102), [
+        "....mmmmmm....", "...mmwwwwmm...", "..mmvvvvvvmm..", "..hmvwvvvvmh..", "..hhsssssshh..",
+        "..hhsksskshh..", "..h..ssss..h..", "......ss......", "....gmmmmg....", "...mmgmmgmm...",
+        "...smmggmms...", "....kkkkkk....", "....mmddmm....", ".............."]),
+    (("Tor the Miner", 5, 3, 18, (170, 110, 60)), 1, (236, 180, 136), [
+        ".....yyyy.....", "....ywwyyy....", "...yywwyyyy...", "..yyyyyyyyyy..", "...ssssssss...",
+        "...sskssks....", "...hhhhhhhh...", "..hhhhhhhhhh..", "..mhhhhhhhhm..", ".smmmhhhhmmms.",
+        ".smmmmhhmmmms.", "...kkkyykkk...", "....ddmmdd....", ".............."]),
+    (("Juno the Mage", 2, 4, 9, (150, 80, 220)), 2, (150, 98, 68), [
+        "........m.....", "......mmm.....", ".....mmym.....", "....mmmmmm....", ".mmmmmmmmmmm..",
+        "...hsssssh....", "...hsksskh....", "....sssss.....", "....mmymm.....", "...mmmymmm....",
+        "..smmyyymms...", "...mmmymmm....", "..mmmmmmmmm...", "..ddddddddd..."]),
+    (("Rook the Knight", 5, 3, 16, (170, 180, 205)), 1, (250, 214, 184), [
+        "......rr......", ".....rrr......", "....mmmmmm....", "...mllllmmm...", "...mkkkkkkm...",
+        "...mmmkkmmm...", "...dmmkkmmd...", "....dmmmmd....", ".llmmmrrmmmll.", ".lsmmrrrrmmsl.",
+        "..smmmrrmmms..", "....ggyygg....", "....mmddmm....", ".............."]),
+    (("Sable the Ninja", 2, 6, 10, (70, 70, 100)), 3, (236, 180, 136), [
+        ".....mmmm.....", "....mmmmmm....", "...mmmmmmmm...", "...rrrrrrrrrr.", "...sskssksrr..",
+        "...mmmmmmm.r..", "...dmmmmmd....", "....ddddd.....", "...gmmmmmm....", "..smgmmmmms...",
+        "..smmgmmmms...", "....rrrrrr....", "....mmmmmm....", ".............."]),
+    (("Quill the Scholar", 3, 4, 14, (60, 140, 130)), 0, (206, 148, 102), [
+        ".....hhhh.....", "....hhhhhhh...", "...hhhhhhhhh..", "...hhsssssdh..", "...gggssggg...",
+        "...gkgggkg....", "...sgggsggg...", ".....srrs.....", "...mmwwwmm....", "..mmmmwmmmm...",
+        "..smyyymmms...", "...myyymmm....", "...mmmmmmm....", ".............."]),
+    (("Fen the Diver", 4, 4, 16, (40, 150, 190)), 2, (250, 196, 150), [
+        "....gggggg....", "...gmmmmmmg...", "..gmvvvvvvmg..", "..gvwwvvvvvg..", "..gvwvssvvvg..",
+        "..gmvkvvkvmg..", "..gmmvvvvmmg..", "...ggggggg....", ".yyggmmmmgg...", ".yysmmggmms...",
+        ".yysmmmmmms...", "....kkkkkk....", "....dmmmmd....", ".............."]),
+    (("Ember the Smith", 4, 4, 14, (220, 80, 50)), 0, (104, 68, 50), [
+        "...r..rr..r...", "...rrrrrrrr...", "..rrrrrrrrrr..", "..rrsssssrrr..", "...ssksssks...",
+        "...ssssssss...", "....ssrrs.....", "......ss......", "...ssbbbbss...", "..sssbbbbsss..",
+        "..ss.bggb.ss..", "....bbbbbb....", "....mmmmmm....", ".............."]),
+    (("Kip the Cat", 3, 6, 14, (230, 150, 60)), 3, (255, 232, 204), [
+        "..mm......mm..", "..mrm....mrm..", "..mmmmmmmmmm..", "..mmmmmmmmmm..", "..mkwmmmmkwm..",
+        "..mkkmmmmkkm..", "..mmsssrssmm..", "...mmsssssm...", "....rryrr..m..", "...mmssmmm.m..",
+        "...smsssmsm...", "....mssmmm....", "....mmmmmm....", ".............."]),
+    (("Zed the Alien", 3, 4, 11, (190, 190, 220)), 2, (130, 220, 120), [
+        "...y......y...", "...s......s...", "....ssssss....", "...ssssssss...", "..ssssssssss..",
+        "..skkssssskk..", "..skwkssskwk..", "...sssssssss..", ".....ssss.....", "...mmmyymmm...",
+        "..smmmmmmmms..", "....gggggg....", "....mmddmm....", ".............."]),
+    (("Hollis the Captain", 4, 4, 13, (50, 70, 160)), 0, (150, 98, 68), [
+        "....mmmmmm....", "...mmmyymmm...", "..mmmmmmmmmm..", "..kkkkkkkkkkk.", "...ssssssss...",
+        "...sskssksh...", "...shhhhhhs...", "....hhhhh.....", ".yymmwwwmmyy..", ".ysmmmymmmsy..",
+        "..smmmymmms...", "....kkyykk....", "....mmddmm....", ".............."]),
+    (("Wren the Archer", 3, 5, 12, (80, 150, 70)), 3, (236, 180, 136), [
+        "......m.......", ".....mmm....w.", "....mllmmm..g.", "...mmmmmmmm.g.", "...hsssssdh.g.",
+        "...hsksskhh.g.", "...h.ssss.hbg.", "...hh.ss...b..", "...mmbmmmm.b..", "..smmmbmmms...",
+        "..smmmmbmms...", "....kkkkbk....", "....dmmmmd....", ".............."]),
+]
+HERO_SPECIAL = [0, 1, 2, 3]  # which of the four special moves each character has
+HERO_SKIN = [(250, 196, 150)] * 4
+for stats, special, skin, art in MORE_PILOTS:
+    PILOTS.append(stats)
+    PIXEL_HEROES.append(art)
+    HERO_SPECIAL.append(special)
+    HERO_SKIN.append(skin)
+    SPECIALS.append(SPECIALS[special])
+
+
 def new_powers(hearts):
     return {"Z": 0, "X": 0, "C": 0, "guard": 0, "freeze": 0, "dash": 0, "flash": 0,
             "max": hearts, "revived": False}
@@ -3748,7 +3821,7 @@ def new_powers(hearts):
 
 def use_power(p, key, hearts, here, enemies, spot):
     """Use an ability if it is ready. spot(enemy) gives that enemy's (x, y). Returns your hearts."""
-    skills, pilot = extra["skills"], ship["pilot"]
+    skills, pilot = extra["skills"], HERO_SPECIAL[ship["pilot"]]
     if key == pygame.K_z and p["Z"] == 0:
         p["Z"] = 420 if 20 in skills else 600
         strong = 19 in skills
