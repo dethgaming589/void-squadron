@@ -10,15 +10,23 @@ A pixel-art space shooter by **dethdatgamer** (Deth Media), written in Python wi
 
 | Cockpit | Boss fight | The void |
 |---|---|---|
-| ![Cockpit](media/cockpit.png) | ![Boss fight](media/boss.png) | ![The void monster](media/void.png) |
+| ![Cockpit](media/cockpit.png) | ![Boss fight](media/boss.png) | ![The void](media/void.png) |
 
-| Crystal Swarm | Survival | Caverns |
+| Crystal Swarm | Survival | Hangar |
 |---|---|---|
-| ![Crystal Swarm](media/swarm.png) | ![Survival](media/survival.png) | ![Caverns](media/caverns.png) |
+| ![Crystal Swarm](media/swarm.png) | ![Survival](media/survival.png) | ![Hangar](media/hangar.png) |
 
-| Studio splash |
-|---|
-| ![Deth Media splash](media/splash.png) |
+| Caverns | Studio splash |
+|---|---|
+| ![Caverns](media/caverns.png) | ![Studio splash](media/splash.png) |
+
+### 19 playable characters
+
+![The playable characters](media/characters.png)
+
+### Skill tree
+
+<img src="media/skills.png" alt="Skill tree" width="300">
 
 ## About the game
 
@@ -36,10 +44,14 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 
 **On the ground**
 - Top-down adventures and side-scrolling caverns, each cavern guarded by a boss
-- Four pilots, each with a special move that hits cavern bosses hard
+- 19 characters, each with one of four special moves that hit cavern bosses hard
 - Collect three artifacts to call in the Starbreaker robot
 
 **Also**
+- Save from Settings and you return to Settings afterwards
+- Bigger magazines and faster reloads from the trade ship
+- Controller button pictures in the cockpit and on-screen prompts
+- A song picker in Settings
 - Original music made by the game, including dubstep, rock and techno loops, or play your own songs
 - Keyboard, controller and touch controls
 - Full screen, windowed and hybrid display, with volume and resolution settings
