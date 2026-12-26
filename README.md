@@ -27,7 +27,7 @@ Build your ship in the hangar, pick a pilot and fight from galaxy to galaxy unde
 **In space**
 - Six galaxies, with a boss every third level
 - Six abilities: triple shot, slow, shield, light beam, tracking missiles and a clone
-- A skill tree, extra lives, auto-save and a top ten score list
+- A 42-skill tree, extra lives, auto-save and a top ten score list
 - Wormholes with hidden power-ups and a trade ship
 
 **Danger zones**

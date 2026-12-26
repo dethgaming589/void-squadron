@@ -745,7 +745,7 @@ def pad_press(iid, code, down):
         keys = HANGAR_MAP.get(action, [])
     elif globals().get("extra", {}).get("open"):  # skill tree: move a cursor, then buy
         column, row = divmod(tree_cursor, 3)
-        column = (column + (action == "RIGHT") - (action == "LEFT")) % 3
+        column = (column + (action == "RIGHT") - (action == "LEFT")) % tree_columns()
         row = (row + (action == "DOWN") - (action == "UP")) % 3
         tree_cursor = column * 3 + row
         keys = {"A": [pygame.K_1 + tree_cursor], "B": [pygame.K_t], "Back": [pygame.K_t],
@@ -1575,13 +1575,15 @@ class Firearm:
     def fit(self):
         """Pick up whatever is chosen in the hangar, with a full magazine if it changed."""
         mags, quick = (extra["mags"], extra["reload"]) if self.slot == "gun" else (0, 0)  # shop upgrades
-        build = (ship[self.slot], ship["mod"], mags, quick)
+        learned = extra["skills"] if self.slot == "gun" else set()
+        build = (ship[self.slot], ship["mod"], mags, quick, 28 in learned, 29 in learned)
         if build != self.build:
             self.build = build
             self.gun, self.mod = GUNS[build[0]], GUN_MODS[build[1]]
             self.size = max(1, round(self.gun["mag"] * self.mod[1])) if self.gun["mag"] else 0
             self.size += math.ceil(self.size * 0.5 * mags)  # half a magazine more for each level
-            self.quick = 1 - 0.2 * quick
+            self.size += math.ceil(self.size * 0.25) if 28 in learned else 0
+            self.quick = (1 - 0.2 * quick) * (0.85 if 29 in learned else 1)
             self.ammo, self.wait, self.loading, self.queued, self.heat, self.flash = self.size, 0, 0, 0, 0.0, 0
 
     def refill(self):
@@ -2805,7 +2807,9 @@ def draw_cockpit():
     """Show the same battle from the pilot's seat."""
     far = HEIGHT - 70  # how far ahead your weapons reach
     if active["V Light"] and not game_over:
-        pygame.draw.polygon(screen, (170, 220, 255), [(150, HEIGHT), (450, HEIGHT), (315, HORIZON), (285, HORIZON)])
+        spread = 75 if 39 in extra["skills"] else 0
+        pygame.draw.polygon(screen, (170, 220, 255), [(150 - spread, HEIGHT), (450 + spread, HEIGHT),
+                                                      (315 + spread // 5, HORIZON), (285 - spread // 5, HORIZON)])
     for i, (lean, time_left) in enumerate(shots):
         if time_left > 0 and not game_over:
             end = project(player_x + lean * far, 0, player_x)[:2]
@@ -3162,7 +3166,25 @@ TREE = {
     "SPECIAL": ["Stronger special", "Quick special", "Special heals"],
     "DASH": ["Quick dash", "Long dash", "Dash strike"],
     "HEALING": ["Quick heal", "Big heal", "Second wind"],
+    # page 4
+    "GUNNERY": ["Big magazines", "Quick hands", "Armor piercer"],   # 28 29 30
+    "DEFENSE": ["Slow bosses", "Safe return", "Thick shield"],      # 31 32 33
+    "BOUNTY": ["Shop discount", "Extra credits", "Boss bounty"],    # 34 35 36
+    # page 5
+    "BEAM": ["Fast missiles", "Long beam", "Wide light"],           # 37 38 39
+    "EXPLORER": ["Tough suit", "Cave hunter", "Loot finder"],       # 40 41 42
 }
+TREE_PAGES = (len(TREE) + 2) // 3
+
+
+def tree_columns():
+    """How many branches are on the page you are looking at."""
+    return len(list(TREE)[extra["page"] * 3:][:3])
+
+
+def store_price(number):
+    price = STORE[number][1]
+    return price * 4 // 5 if 34 in extra["skills"] else price
 
 
 def new_extra():
@@ -3178,7 +3200,7 @@ def points_left(score):
 def buy(number, score):
     """Skills are numbered 1-9: 1-3 lasers, 4-6 abilities, 7-9 survival."""
     needs_previous = (number - 1) % 3 != 0
-    if number in extra["skills"] or points_left(score) < 1:
+    if number > len(TREE) * 3 or number in extra["skills"] or points_left(score) < 1:
         return
     if needs_previous and number - 1 not in extra["skills"]:
         return
@@ -3215,7 +3237,7 @@ def draw_tree(score):
             if pads and number - first - 1 == tree_cursor:  # controller cursor
                 pygame.draw.rect(screen, (255, 230, 80), (x - 98, y - 46, 196, 92), 3, border_radius=12)
             number += 1
-    hint = font.render(f"Page {extra['page'] + 1}/3   {key_name('TAB')}: next page   "
+    hint = font.render(f"Page {extra['page'] + 1}/{TREE_PAGES}   {key_name('TAB')}: next page   "
                        f"{button_label('B') if pad_in_use() else key_name('T')}: back", True, (200, 200, 230))
     screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT - 50)))
     register((0, HEIGHT - 72, WIDTH // 2 + 60, 44), pygame.K_TAB)
@@ -3991,7 +4013,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
                 before = powers["Z"]
                 hearts = use_power(powers, event.key, hearts, (x, feet - 18), crawlers, spot)
                 if fighting and powers["Z"] > before:  # your special also hurts the boss
-                    boss["health"] -= 4 * WARDEN_DAMAGE
+                    boss["health"] -= 4 * (WARDEN_DAMAGE + (41 in extra["skills"]))
 
         keys = steer(pygame.key.get_pressed(),
                      x - int(max(arena if fighting else 0, min(CAVE_LENGTH - WIDTH, x - WIDTH // 2))))
@@ -4052,7 +4074,7 @@ def run_caverns(planet, color, hearts, speed, fire_gap, dark=False):
             damage = shot_boss(bullets, weapon.booms, lambda b: abs(b["x"] - boss["x"]) < 50
                                and boss["feet"] - 95 < b["y"] < boss["feet"])
             if damage:
-                boss["health"] -= WARDEN_DAMAGE * damage
+                boss["health"] -= (WARDEN_DAMAGE + (41 in extra["skills"])) * damage
                 boss["hurt"] = 5
                 sfx("boom")
             if not powers["freeze"]:
@@ -5053,6 +5075,7 @@ def run_surface(score, dark=None):
     x, y, facing = WIDTH // 2, 600, (0, -1)
     _, hearts, speed, fire_gap, _ = PILOTS[ship["pilot"]]
     hearts += 1 if 13 in extra["skills"] else 0
+    hearts += 1 if 40 in extra["skills"] else 0
     speed += 1 if 14 in extra["skills"] else 0
     fire_gap -= 5 if 15 in extra["skills"] else 0
     if dark:
@@ -5553,7 +5576,7 @@ def draw_trader(t):
 
 def buy_item(number):
     """Spend credits on one thing from the trade ship. Returns what to tell you."""
-    name, price = STORE[number]
+    name, price = STORE[number][0], store_price(number)
     upgrade = STORE_LEVELS.get(number)
     if upgrade and extra[upgrade] >= STORE_MAX:
         return f"{name} is fully upgraded"
@@ -5616,6 +5639,7 @@ def run_store():
             icon = (button_icon("ENTER") if row == choice else "") if pad_in_use() else f"key:{row + 1}"
             register((70, 178 + row * 58, WIDTH - 140, 50), pygame.K_1 + row)
             level = STORE_LEVELS.get(row)
+            price = store_price(row)
             tag = price if not level else "MAX" if extra[level] >= STORE_MAX else f"{price}  ({extra[level]}/{STORE_MAX})"
             glass_button((70, 178 + row * 58, WIDTH - 140, 50), f"{name}  -  {tag}",
                          (AQUA, MINT, PINK, SUN, PLUM, AQUA)[row], icon=icon, lit=row == choice, size=30)
@@ -6061,7 +6085,8 @@ while running:
                 if event.type == pygame.KEYDOWN and pygame.K_1 <= event.key <= pygame.K_9:
                     buy(event.key - pygame.K_0 + extra["page"] * 9, score)
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
-                    extra["page"] = (extra["page"] + 1) % 3
+                    extra["page"] = (extra["page"] + 1) % TREE_PAGES
+                    tree_cursor = min(tree_cursor, tree_columns() * 3 - 1)
                 continue  # the battle is paused
             if event.type == pygame.KEYDOWN and event.key == pygame.K_h and game_over:
                 in_hangar = True
@@ -6149,6 +6174,12 @@ while running:
                         if event.key == ability["key"] and cooldown[name] == 0:
                             active[name] = int(ability["lasts"] * (1.5 if 5 in extra["skills"] else 1))
                             cooldown[name] = int(ability["recharge"] * (0.75 if 4 in extra["skills"] else 1))
+                            if name == "C Shield" and 33 in extra["skills"]:
+                                active[name] = int(active[name] * 1.5)
+                            if name == "B Missile" and 37 in extra["skills"]:
+                                cooldown[name] = int(cooldown[name] * 0.75)
+                            if name == "V Light" and 38 in extra["skills"]:
+                                active[name] = int(active[name] * 1.5)
                             if name == "N Clone":
                                 if 10 in extra["skills"]:
                                     cooldown[name] //= 2
@@ -6222,15 +6253,15 @@ while running:
 
             # --- Boss movement and damage ---
             if boss:
-                move_boss(boss, player_x, slow)
+                move_boss(boss, player_x, slow * (0.75 if 31 in extra["skills"] else 1))
                 up = HEIGHT - 70 - boss["y"]
                 for lean, time_left in shots:
                     if time_left == BEAM_TIME - 1 and min(abs(boss["x"] - gx - lean * up) for gx in gun_positions()) < 65:
-                        boss["health"] -= 2 if 2 in extra["skills"] else 1
+                        boss["health"] -= (2 if 2 in extra["skills"] else 1) * (1.5 if 30 in extra["skills"] else 1)
                 wide = 75 if 3 in extra["skills"] else 62
-                boss["health"] -= (2 if 2 in extra["skills"] else 1) * shot_boss(
+                boss["health"] -= (2 if 2 in extra["skills"] else 1) * (1.5 if 30 in extra["skills"] else 1) * shot_boss(
                     slugs, arsenal.booms, lambda b: near_path(b, boss["x"], boss["y"], wide + b["blast"] // 4))
-                if active["V Light"] and abs(boss["x"] - player_x) < 110:
+                if active["V Light"] and abs(boss["x"] - player_x) < (140 if 39 in extra["skills"] else 110):
                     boss["health"] -= 0.24 if 17 in extra["skills"] else 0.12
                 if boss["y"] > HEIGHT - 110:
                     if active["C Shield"]:
@@ -6240,6 +6271,7 @@ while running:
                         game_over = True
                 if boss["health"] <= 0:
                     boss = None
+                    extra["credits"] += 30 if 36 in extra["skills"] else 0
                     score = max(score + POINTS_PER_LEVEL - BOSS_AT, next_boss * POINTS_PER_LEVEL)  # on to the next level
                     next_boss = min(MAX_LEVEL, -(-level_of(score) // BOSS_EVERY) * BOSS_EVERY)  # the next 3rd level
 
@@ -6260,6 +6292,8 @@ while running:
             else:
                 extra["lives"] -= 1
             game_over = False
+            if 32 in extra["skills"]:  # safe return: you come back with your shield up
+                active["C Shield"] = ABILITIES["C Shield"]["lasts"]
             sfx("hurt")
             blobs = [new_blob() for _ in range(5)]
             if boss:
@@ -6268,6 +6302,8 @@ while running:
         play_music("calm" if in_hangar or warp["mode"] or extra["open"] else "boss" if boss else "battle")
         if score > last_score:
             extra["credits"] += score - last_score
+            if 35 in extra["skills"]:  # half as much again
+                extra["credits"] += score // 2 - last_score // 2
             add_score(score, PILOTS[ship["pilot"]][0], extra["run"])  # auto-save the top scores
             sfx("boom")
         last_score = score
@@ -6398,6 +6434,8 @@ while running:
             if prize is None:
                 break
             extra["lives"] += prize
+            if prize > 0 and 42 in extra["skills"]:  # loot finder
+                extra["credits"] += 30
             landing, beacon, beacon_wait = False, None, 2400
             shots, velocity = [], 0.0
             if prize > 0:  # the chest also held an artifact piece
@@ -6509,7 +6547,7 @@ while running:
                         score += 1
                         break
 
-                if active["V Light"] and blob["y"] > 0 and abs(blob["x"] - player_x) < 60:
+                if active["V Light"] and blob["y"] > 0 and abs(blob["x"] - player_x) < (90 if 39 in extra["skills"] else 60):
                     blob.update(new_blob())
                     score += 1
 
