@@ -816,6 +816,8 @@ using_pad = False  # True while a controller is what you last used
 
 def button_label(action):
     """What the button for this action is called on your controller."""
+    if action in ARROWS:  # the D-pad is not a button in the list
+        return "D-pad " + action.lower()
     pad = next(iter(pads.values()))
     table = RAW if pad["raw"] else STANDARD
     code = next((c for c, a in pad_binds(pad["raw"]).items() if a == action), None)
